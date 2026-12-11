@@ -88,8 +88,12 @@ export function ChatView({ onOpenInfoDrawer, onNewChat }: ChatViewProps) {
       if (typingTimeoutRef.current) {
         window.clearTimeout(typingTimeoutRef.current);
       }
+      if (isTypingRef.current && convId) {
+        isTypingRef.current = false;
+        sendTyping(convId, false);
+      }
     };
-  }, []);
+  }, [convId, sendTyping]);
 
   if (!activeConversation) {
     return (
@@ -523,7 +527,9 @@ export function ChatView({ onOpenInfoDrawer, onNewChat }: ChatViewProps) {
             type="button"
             size="icon"
             aria-label="Send message"
-            disabled={!draft.trim() && stagedAttachments.length === 0}
+            disabled={
+              uploading || (!draft.trim() && stagedAttachments.length === 0)
+            }
             onClick={() => void handleSend()}
             className="size-10 shrink-0 rounded-full bg-[var(--signal-blue)] text-white hover:bg-[var(--signal-blue)]/90 disabled:opacity-40"
           >

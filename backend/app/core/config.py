@@ -2,11 +2,12 @@ from pathlib import Path
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 BASE_DIR = Path(__file__).resolve().parents[2]
+DEV_DEFAULT_SECRET = "dev-only-insecure-change-before-production-32chars"
 
 
 class Settings(BaseSettings):
@@ -25,7 +26,7 @@ class Settings(BaseSettings):
     API_V1_PREFIX: str = "/api/v1"
 
     # Security
-    JWT_SECRET_KEY: str = "dev-only-insecure-change-before-production-32chars"
+    JWT_SECRET_KEY: str = DEV_DEFAULT_SECRET
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7
     AUTH_COOKIE_NAME: str = "signal_session"
@@ -51,6 +52,22 @@ class Settings(BaseSettings):
         if isinstance(value, str):
             return [origin.strip() for origin in value.split(",") if origin.strip()]
         return value
+
+    @model_validator(mode="after")
+    def validate_production_security(self) -> "Settings":
+        if self.AUTH_COOKIE_SAMESITE == "none" and not self.AUTH_COOKIE_SECURE:
+            raise ValueError(
+                "AUTH_COOKIE_SECURE must be True when AUTH_COOKIE_SAMESITE is 'none'."
+            )
+        if self.APP_ENV == "production":
+            if (
+                self.JWT_SECRET_KEY == DEV_DEFAULT_SECRET
+                or len(self.JWT_SECRET_KEY) < 32
+            ):
+                raise ValueError(
+                    "Production requires a strong JWT_SECRET_KEY (at least 32 characters)."
+                )
+        return self
 
 
 @lru_cache

@@ -71,12 +71,14 @@ function SignalWorkspace({
         <div className="flex min-h-0 flex-1">
           <div className="flex min-w-0 flex-1 flex-col">
             <ChatView
+              key={activeConversationId ?? "empty"}
               onOpenInfoDrawer={() => setInfoDrawerOpen((o) => !o)}
               onNewChat={() => setNewChatOpen(true)}
             />
           </div>
 
           <GroupInfoDrawer
+            key={activeConversationId ?? "none"}
             open={infoDrawerOpen && Boolean(activeConversationId)}
             onClose={() => setInfoDrawerOpen(false)}
           />

@@ -120,6 +120,15 @@ npm run build
 
 ---
 
+## Production Deployment
+
+Production Dockerfiles ([backend/Dockerfile](backend/Dockerfile), [frontend/Dockerfile](frontend/Dockerfile)), [docker-compose.yml](docker-compose.yml), and full hosting instructions are documented in [docs/deployment.md](docs/deployment.md) and [docs/architecture.md](docs/architecture.md).
+
+- **API Specification:** See [docs/api-spec.md](docs/api-spec.md) for full REST and WebSocket event contracts.
+- **Database & Storage:** Mount persistent volumes for SQLite (`/data`) and uploads (`/uploads`) and keep `--workers 1`.
+
+---
+
 ## Known Limitations & Production Considerations
 
 - **No Production E2EE:** Messages are stored as plaintext in SQLite on the server; Signal's cryptographic key exchange and Double Ratchet protocol are intentionally out of scope.

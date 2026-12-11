@@ -174,7 +174,7 @@ export function GroupInfoDrawer({ open, onClose }: GroupInfoDrawerProps) {
   return (
     <aside
       aria-label="Conversation details"
-      className="flex h-full w-full shrink-0 flex-col border-l border-border bg-card md:w-80"
+      className="fixed inset-y-0 right-0 z-40 flex h-full w-80 max-w-full shrink-0 flex-col border-l border-border bg-card shadow-xl md:static md:shadow-none"
     >
       <div className="flex items-center justify-between border-b border-border px-4 py-3.5">
         <h3 className="text-sm font-semibold">

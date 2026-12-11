@@ -88,14 +88,14 @@ export function MessageBubble({
 
       <div
         className={cn(
-          "relative flex max-w-[75%] flex-col md:max-w-[65%]",
+          "relative flex max-w-[78%] min-w-0 flex-col md:max-w-[65%]",
           isOwn ? "items-end" : "items-start"
         )}
       >
         {/* Hover action toolbar */}
         <div
           className={cn(
-            "absolute top-1 z-10 flex items-center gap-0.5 rounded-full border border-border bg-card/95 px-1 py-0.5 opacity-0 shadow-sm backdrop-blur-xs transition-opacity group-hover:opacity-100",
+            "absolute top-1 z-10 flex items-center gap-0.5 rounded-full border border-border bg-card/95 px-1 py-0.5 opacity-0 shadow-sm backdrop-blur-xs transition-opacity group-hover:opacity-100 focus-within:opacity-100",
             isOwn ? "right-full mr-2" : "left-full ml-2"
           )}
         >
@@ -220,7 +220,7 @@ export function MessageBubble({
           ) : null}
 
           {message.content ? (
-            <p className="whitespace-pre-wrap break-words leading-relaxed">
+            <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed">
               {message.content}
             </p>
           ) : null}

@@ -35,6 +35,7 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-signal-blue: var(--signal-blue);
+  --color-signal-blue-hover: var(--signal-blue-hover);
   --color-signal-rail: var(--signal-rail);
   --color-signal-canvas: var(--signal-canvas);
   --color-signal-bubble-out: var(--signal-bubble-out);
@@ -50,43 +51,44 @@
 }
 
 :root {
-  --radius: 0.75rem;
+  --radius: 0.625rem;
   --background: #ffffff;
-  --foreground: #1b1c1f;
+  --foreground: #121212;
   --card: #ffffff;
-  --card-foreground: #1b1c1f;
+  --card-foreground: #121212;
   --popover: #ffffff;
-  --popover-foreground: #1b1c1f;
+  --popover-foreground: #121212;
   --primary: #2c6bed;
   --primary-foreground: #ffffff;
   --secondary: #f3f4f6;
   --secondary-foreground: #1b1c1f;
-  --muted: #f3f4f6;
-  --muted-foreground: #6b7280;
-  --accent: #e8eefc;
-  --accent-foreground: #1b1c1f;
-  --destructive: #dc2626;
-  --border: #e5e7eb;
-  --input: #e5e7eb;
+  --muted: #f2f3f5;
+  --muted-foreground: #5f6368;
+  --accent: #e9eef8;
+  --accent-foreground: #121212;
+  --destructive: #d92d20;
+  --border: #e4e6eb;
+  --input: #d9dce3;
   --ring: #2c6bed;
 
-  /* Signal Desktop Light Tokens */
+  /* Authentic Signal Desktop Light Palette */
   --signal-blue: #2c6bed;
-  --signal-rail: #f0f2f5;
+  --signal-blue-hover: #2159cf;
+  --signal-rail: #e9ecf2;
   --signal-canvas: #ffffff;
   --signal-bubble-out: #2c6bed;
   --signal-bubble-out-foreground: #ffffff;
-  --signal-bubble-in: #e9eaed;
-  --signal-bubble-in-foreground: #1b1c1f;
+  --signal-bubble-in: #eeeeef;
+  --signal-bubble-in-foreground: #121212;
   --signal-online: #22c55e;
 
-  --sidebar: #f7f8fa;
-  --sidebar-foreground: #1b1c1f;
+  --sidebar: #f8f9fb;
+  --sidebar-foreground: #121212;
   --sidebar-primary: #2c6bed;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #e7ebf3;
-  --sidebar-accent-foreground: #1b1c1f;
-  --sidebar-border: #e5e7eb;
+  --sidebar-accent: #e7ebf2;
+  --sidebar-accent-foreground: #121212;
+  --sidebar-border: #e4e6eb;
   --sidebar-ring: #2c6bed;
 }
 
@@ -101,22 +103,23 @@
   --primary-foreground: #ffffff;
   --secondary: #25272b;
   --secondary-foreground: #e9e9eb;
-  --muted: #25272b;
+  --muted: #24262a;
   --muted-foreground: #9ca3af;
-  --accent: #2c3548;
+  --accent: #273042;
   --accent-foreground: #e9e9eb;
   --destructive: #ef4444;
-  --border: #2c2e33;
-  --input: #2c2e33;
+  --border: #2a2c31;
+  --input: #34373e;
   --ring: #3a76f0;
 
-  /* Signal Desktop Dark Tokens */
+  /* Authentic Signal Desktop Dark Palette */
   --signal-blue: #3a76f0;
-  --signal-rail: #17181b;
+  --signal-blue-hover: #4a83f5;
+  --signal-rail: #16171a;
   --signal-canvas: #121212;
-  --signal-bubble-out: #2b5fc7;
+  --signal-bubble-out: #295ec9;
   --signal-bubble-out-foreground: #ffffff;
-  --signal-bubble-in: #2b2c30;
+  --signal-bubble-in: #292b2f;
   --signal-bubble-in-foreground: #e9e9eb;
   --signal-online: #22c55e;
 
@@ -124,9 +127,9 @@
   --sidebar-foreground: #e9e9eb;
   --sidebar-primary: #3a76f0;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #2a2c31;
+  --sidebar-accent: #282a2f;
   --sidebar-accent-foreground: #e9e9eb;
-  --sidebar-border: #2c2e33;
+  --sidebar-border: #2a2c31;
   --sidebar-ring: #3a76f0;
 }
 
@@ -135,11 +138,10 @@
     @apply border-border outline-ring/50;
   }
   body {
-    @apply bg-background text-foreground font-sans antialiased;
+    @apply bg-background text-foreground font-sans antialiased selection:bg-[var(--signal-blue)]/20;
   }
 }
 
-/* Subtle desktop-style scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -148,9 +150,9 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--muted-foreground) 30%, transparent);
+  background: color-mix(in srgb, var(--muted-foreground) 28%, transparent);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--muted-foreground) 50%, transparent);
+  background: color-mix(in srgb, var(--muted-foreground) 48%, transparent);
 }

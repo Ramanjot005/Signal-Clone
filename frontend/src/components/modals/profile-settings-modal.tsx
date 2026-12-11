@@ -1,7 +1,17 @@
 "use client";
 
 import { useState, type ChangeEvent, type FormEvent } from "react";
-import { Camera, Loader2, LogOut, Monitor, Moon, Sun, X } from "lucide-react";
+import {
+  Camera,
+  Loader2,
+  LogOut,
+  Monitor,
+  Moon,
+  Palette,
+  Sun,
+  User as UserIcon,
+  X,
+} from "lucide-react";
 
 import { UserAvatar } from "@/components/common/user-avatar";
 import { useAuth } from "@/components/providers/auth-provider";
@@ -9,6 +19,7 @@ import { useTheme, type ThemeMode } from "@/components/providers/theme-provider"
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ApiError, authApi } from "@/lib/api";
+import { cn } from "@/lib/utils";
 
 interface ProfileSettingsModalProps {
   open: boolean;
@@ -22,6 +33,7 @@ export function ProfileSettingsModal({
   const { user, setUser, logout } = useAuth();
   const { theme, setTheme } = useTheme();
 
+  const [tab, setTab] = useState<"profile" | "appearance">("profile");
   const [displayName, setDisplayName] = useState(user?.display_name ?? "");
   const [about, setAbout] = useState(user?.about ?? "");
   const [saving, setSaving] = useState(false);
@@ -85,9 +97,9 @@ export function ProfileSettingsModal({
       aria-label="Settings"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
     >
-      <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-xl">
-        <div className="flex items-center justify-between border-b border-border pb-3">
-          <h2 className="text-lg font-semibold">Settings &amp; Profile</h2>
+      <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-border bg-card shadow-xl">
+        <div className="flex items-center justify-between border-b border-border px-6 py-4">
+          <h2 className="text-base font-semibold">Settings</h2>
           <Button
             type="button"
             variant="ghost"
@@ -99,125 +111,171 @@ export function ProfileSettingsModal({
           </Button>
         </div>
 
-        <div className="mt-5 space-y-6">
-          <div className="flex items-center gap-4">
-            <div className="relative">
-              <UserAvatar
-                name={user.display_name}
-                avatarUrl={user.avatar_url}
-                size="lg"
-              />
-              <label
-                title="Upload new avatar"
-                className="absolute -right-1 -bottom-1 flex size-7 cursor-pointer items-center justify-center rounded-full border border-border bg-background shadow-sm hover:bg-muted"
-              >
-                {uploadingAvatar ? (
-                  <Loader2 className="size-3.5 animate-spin" />
-                ) : (
-                  <Camera className="size-3.5" />
-                )}
-                <input
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp,image/gif"
-                  className="sr-only"
-                  onChange={handleAvatarChange}
-                />
-              </label>
-            </div>
-            <div className="min-w-0">
-              <p className="truncate font-semibold">{user.display_name}</p>
-              <p className="truncate text-xs text-muted-foreground">
-                {user.username ? `@${user.username}` : ""}
-                {user.username && user.phone_number ? " · " : ""}
-                {user.phone_number ?? ""}
-              </p>
-            </div>
-          </div>
+        <div className="grid grid-cols-2 border-b border-border bg-muted/40 p-1.5">
+          <button
+            type="button"
+            onClick={() => setTab("profile")}
+            className={cn(
+              "flex items-center justify-center gap-2 rounded-xl py-2 text-xs font-medium transition-colors",
+              tab === "profile"
+                ? "bg-card text-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            <UserIcon className="size-3.5" />
+            <span>Profile</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("appearance")}
+            className={cn(
+              "flex items-center justify-center gap-2 rounded-xl py-2 text-xs font-medium transition-colors",
+              tab === "appearance"
+                ? "bg-card text-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            <Palette className="size-3.5" />
+            <span>Appearance &amp; Account</span>
+          </button>
+        </div>
 
+        <div className="p-6">
           {error ? (
-            <p className="rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            <p className="mb-4 rounded-xl bg-destructive/10 px-3 py-2 text-xs text-destructive">
               {error}
             </p>
           ) : null}
           {message ? (
-            <p className="rounded-lg bg-emerald-500/10 px-3 py-2 text-xs text-emerald-600 dark:text-emerald-400">
+            <p className="mb-4 rounded-xl bg-emerald-500/10 px-3 py-2 text-xs text-emerald-600 dark:text-emerald-400">
               {message}
             </p>
           ) : null}
 
-          <form onSubmit={handleSaveProfile} className="space-y-3">
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-muted-foreground">
-                Display Name
-              </label>
-              <Input
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                required
-              />
-            </div>
+          {tab === "profile" ? (
+            <div className="space-y-5">
+              <div className="flex items-center gap-4">
+                <div className="relative">
+                  <UserAvatar
+                    name={user.display_name}
+                    avatarUrl={user.avatar_url}
+                    size="lg"
+                  />
+                  <label
+                    title="Upload new avatar"
+                    className="absolute -right-1 -bottom-1 flex size-7 cursor-pointer items-center justify-center rounded-full border border-border bg-background shadow-sm hover:bg-muted"
+                  >
+                    {uploadingAvatar ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <Camera className="size-3.5" />
+                    )}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      className="sr-only"
+                      onChange={handleAvatarChange}
+                    />
+                  </label>
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-base font-semibold">
+                    {user.display_name}
+                  </p>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {user.username ? `@${user.username}` : ""}
+                    {user.username && user.phone_number ? " · " : ""}
+                    {user.phone_number ?? ""}
+                  </p>
+                </div>
+              </div>
 
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-muted-foreground">
-                About
-              </label>
-              <Input
-                value={about}
-                onChange={(e) => setAbout(e.target.value)}
-                placeholder="Write a short status..."
-              />
-            </div>
+              <form onSubmit={handleSaveProfile} className="space-y-3.5">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground">
+                    Display Name
+                  </label>
+                  <Input
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    required
+                  />
+                </div>
 
-            <Button
-              type="submit"
-              disabled={saving}
-              className="w-full rounded-xl bg-[var(--signal-blue)] text-white hover:bg-[var(--signal-blue)]/90"
-            >
-              {saving ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                "Save Profile"
-              )}
-            </Button>
-          </form>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground">
+                    About
+                  </label>
+                  <Input
+                    value={about}
+                    onChange={(e) => setAbout(e.target.value)}
+                    placeholder="Write a short status..."
+                  />
+                </div>
 
-          <div className="space-y-2 border-t border-border pt-4">
-            <p className="text-xs font-medium text-muted-foreground">
-              Appearance
-            </p>
-            <div className="grid grid-cols-3 gap-2">
-              {themeOptions.map(({ value, label, icon: Icon }) => (
-                <button
-                  key={value}
-                  type="button"
-                  onClick={() => setTheme(value)}
-                  className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-colors ${
-                    theme === value
-                      ? "border-[var(--signal-blue)] bg-accent text-[var(--signal-blue)]"
-                      : "border-border hover:bg-muted"
-                  }`}
+                <Button
+                  type="submit"
+                  disabled={saving}
+                  className="h-10 w-full rounded-xl bg-[var(--signal-blue)] text-white hover:bg-[var(--signal-blue-hover)]"
                 >
-                  <Icon className="size-3.5" />
-                  <span>{label}</span>
-                </button>
-              ))}
+                  {saving ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    "Save Profile"
+                  )}
+                </Button>
+              </form>
             </div>
-          </div>
+          ) : (
+            <div className="space-y-6">
+              <div className="space-y-2.5">
+                <p className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                  Theme
+                </p>
+                <div className="grid grid-cols-3 gap-2.5">
+                  {themeOptions.map(({ value, label, icon: Icon }) => (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => setTheme(value)}
+                      className={cn(
+                        "flex flex-col items-center justify-center gap-2 rounded-xl border px-3 py-3 text-xs font-medium transition-colors",
+                        theme === value
+                          ? "border-[var(--signal-blue)] bg-accent text-[var(--signal-blue)]"
+                          : "border-border hover:bg-muted"
+                      )}
+                    >
+                      <Icon className="size-4" />
+                      <span>{label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-          <div className="border-t border-border pt-4">
-            <Button
-              type="button"
-              variant="destructive"
-              onClick={async () => {
-                await logout();
-                onClose();
-              }}
-              className="w-full rounded-xl"
-            >
-              <LogOut className="size-4" />
-              <span>Sign Out</span>
-            </Button>
-          </div>
+              <div className="space-y-2 rounded-xl border border-border bg-muted/40 p-3.5 text-xs">
+                <p className="font-semibold">Account Details</p>
+                <p className="text-muted-foreground">
+                  Phone: {user.phone_number ?? "Not set"}
+                </p>
+                <p className="text-muted-foreground">
+                  Username: {user.username ? `@${user.username}` : "Not set"}
+                </p>
+              </div>
+
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={async () => {
+                  await logout();
+                  onClose();
+                }}
+                className="h-10 w-full rounded-xl"
+              >
+                <LogOut className="size-4" />
+                <span>Sign Out</span>
+              </Button>
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -8,6 +8,7 @@ import { ChatView } from "@/components/chat/chat-view";
 import { ToastStack } from "@/components/common/toast-stack";
 import { ContactsPanel } from "@/components/contacts/contacts-panel";
 import { AppShell, type AppSection } from "@/components/layout/app-shell";
+import { AddContactModal } from "@/components/modals/add-contact-modal";
 import { CreateGroupModal } from "@/components/modals/create-group-modal";
 import { GroupInfoDrawer } from "@/components/modals/group-info-drawer";
 import { NewChatModal } from "@/components/modals/new-chat-modal";
@@ -27,6 +28,7 @@ function SignalWorkspace({
   const {
     conversations,
     activeConversationId,
+    wsStatus,
     openDirectChat,
   } = useChat();
 
@@ -34,6 +36,7 @@ function SignalWorkspace({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [newGroupOpen, setNewGroupOpen] = useState(false);
+  const [addContactOpen, setAddContactOpen] = useState(false);
   const [infoDrawerOpen, setInfoDrawerOpen] = useState(false);
 
   const unreadTotal = conversations.reduce(
@@ -63,6 +66,7 @@ function SignalWorkspace({
         sidebar={sidebar}
         activeSection={activeSection}
         unreadTotal={unreadTotal}
+        wsStatus={wsStatus}
         mobileShowMain={Boolean(activeConversationId) && activeSection === "chats"}
         onSelectSection={setActiveSection}
         onOpenSettings={() => setSettingsOpen(true)}
@@ -72,6 +76,7 @@ function SignalWorkspace({
           <div className="flex min-w-0 flex-1 flex-col">
             <ChatView
               key={activeConversationId ?? "empty"}
+              infoDrawerOpen={infoDrawerOpen && Boolean(activeConversationId)}
               onOpenInfoDrawer={() => setInfoDrawerOpen((o) => !o)}
               onNewChat={() => setNewChatOpen(true)}
             />
@@ -96,6 +101,17 @@ function SignalWorkspace({
         open={newChatOpen}
         onClose={() => setNewChatOpen(false)}
         onSwitchToGroup={() => setNewGroupOpen(true)}
+        onSwitchToAddContact={() => setAddContactOpen(true)}
+      />
+
+      <AddContactModal
+        key={addContactOpen ? "add-contact-open" : "add-contact-closed"}
+        open={addContactOpen}
+        onClose={() => setAddContactOpen(false)}
+        onAdded={async (contact) => {
+          await openDirectChat(contact.contact_user_id);
+          setActiveSection("chats");
+        }}
       />
 
       <CreateGroupModal

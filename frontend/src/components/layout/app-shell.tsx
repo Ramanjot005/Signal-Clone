@@ -8,7 +8,7 @@ import { ThemeToggle } from "@/components/common/theme-toggle";
 import { UserAvatar } from "@/components/common/user-avatar";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import type { User } from "@/types";
+import type { User, WsConnectionStatus } from "@/types";
 
 export type AppSection = "chats" | "contacts";
 
@@ -18,6 +18,7 @@ interface AppShellProps {
   children: ReactNode;
   activeSection?: AppSection;
   unreadTotal?: number;
+  wsStatus?: WsConnectionStatus;
   mobileShowMain?: boolean;
   onSelectSection?: (section: AppSection) => void;
   onOpenSettings?: () => void;
@@ -30,6 +31,7 @@ export function AppShell({
   children,
   activeSection = "chats",
   unreadTotal = 0,
+  wsStatus = "connected",
   mobileShowMain = false,
   onSelectSection,
   onOpenSettings,
@@ -37,12 +39,12 @@ export function AppShell({
 }: AppShellProps) {
   return (
     <div className="flex h-screen w-full overflow-hidden bg-background text-foreground">
-      {/* Left Desktop Navigation Rail */}
+      {/* Narrow Signal Desktop Navigation Rail */}
       <aside
         aria-label="Primary navigation"
-        className="flex w-16 shrink-0 flex-col items-center justify-between border-r border-border bg-[var(--signal-rail)] py-3"
+        className="flex w-[68px] shrink-0 flex-col items-center justify-between border-r border-border bg-[var(--signal-rail)] py-3.5"
       >
-        <div className="flex flex-col items-center gap-4">
+        <div className="flex flex-col items-center gap-5">
           {user ? (
             <button
               type="button"
@@ -53,7 +55,7 @@ export function AppShell({
               <UserAvatar
                 name={user.display_name}
                 avatarUrl={user.avatar_url}
-                isOnline={user.is_online}
+                isOnline={wsStatus === "connected"}
                 showPresence
               />
             </button>
@@ -61,7 +63,7 @@ export function AppShell({
             <SignalLogo className="size-10 rounded-2xl" />
           )}
 
-          <nav className="flex flex-col items-center gap-2 pt-2">
+          <nav className="flex flex-col items-center gap-2">
             <div className="relative">
               <Button
                 type="button"
@@ -71,15 +73,15 @@ export function AppShell({
                 title="Chats"
                 onClick={() => onSelectSection?.("chats")}
                 className={cn(
-                  "size-10 rounded-xl text-muted-foreground",
+                  "size-11 rounded-xl text-muted-foreground hover:bg-background/70 hover:text-foreground",
                   activeSection === "chats" &&
-                    "bg-accent text-[var(--signal-blue)]"
+                    "bg-background text-[var(--signal-blue)] shadow-xs"
                 )}
               >
                 <MessageSquare className="size-5" />
               </Button>
               {unreadTotal > 0 ? (
-                <span className="pointer-events-none absolute -top-1 -right-1 flex min-w-4.5 items-center justify-center rounded-full bg-[var(--signal-blue)] px-1 text-[10px] font-semibold text-white">
+                <span className="pointer-events-none absolute -top-1 -right-1 flex min-w-4.5 items-center justify-center rounded-full bg-[var(--signal-blue)] px-1 text-[10px] font-semibold text-white ring-2 ring-[var(--signal-rail)]">
                   {unreadTotal > 99 ? "99+" : unreadTotal}
                 </span>
               ) : null}
@@ -93,9 +95,9 @@ export function AppShell({
               title="Contacts"
               onClick={() => onSelectSection?.("contacts")}
               className={cn(
-                "size-10 rounded-xl text-muted-foreground",
+                "size-11 rounded-xl text-muted-foreground hover:bg-background/70 hover:text-foreground",
                 activeSection === "contacts" &&
-                  "bg-accent text-[var(--signal-blue)]"
+                  "bg-background text-[var(--signal-blue)] shadow-xs"
               )}
             >
               <Users className="size-5" />
@@ -103,21 +105,45 @@ export function AppShell({
           </nav>
         </div>
 
-        <div className="flex flex-col items-center gap-2">
+        <div className="flex flex-col items-center gap-1.5">
+          <div
+            title={
+              wsStatus === "connected"
+                ? "Real-time sync connected"
+                : wsStatus === "reconnecting"
+                  ? "Reconnecting..."
+                  : "Connecting..."
+            }
+            className="mb-1 flex items-center gap-1.5 rounded-full px-2 py-1 text-[10px] text-muted-foreground"
+          >
+            <span
+              className={cn(
+                "size-2 rounded-full",
+                wsStatus === "connected"
+                  ? "bg-[var(--signal-online)]"
+                  : wsStatus === "reconnecting"
+                    ? "animate-pulse bg-amber-500"
+                    : "bg-muted-foreground/40"
+              )}
+            />
+          </div>
+
           <ThemeToggle />
+
           {onOpenSettings ? (
             <Button
               type="button"
               variant="ghost"
               size="icon"
               aria-label="Settings"
-              title="Profile & Settings"
+              title="Settings & Profile"
               onClick={onOpenSettings}
-              className="size-10 rounded-xl text-muted-foreground hover:text-foreground"
+              className="size-10 rounded-xl text-muted-foreground hover:bg-background/70 hover:text-foreground"
             >
               <Settings className="size-5" />
             </Button>
           ) : null}
+
           {onLogout ? (
             <Button
               type="button"
@@ -126,7 +152,7 @@ export function AppShell({
               aria-label="Sign out"
               title="Sign out"
               onClick={onLogout}
-              className="size-10 rounded-xl text-muted-foreground hover:text-destructive"
+              className="size-10 rounded-xl text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
             >
               <LogOut className="size-5" />
             </Button>
@@ -138,7 +164,7 @@ export function AppShell({
       {sidebar ? (
         <section
           className={cn(
-            "w-full shrink-0 flex-col border-r border-border bg-sidebar md:flex md:w-80 lg:w-96",
+            "w-full shrink-0 flex-col border-r border-border bg-sidebar md:flex md:w-[310px] lg:w-[340px]",
             mobileShowMain ? "hidden" : "flex"
           )}
         >
@@ -146,7 +172,7 @@ export function AppShell({
         </section>
       ) : null}
 
-      {/* Main Content Stage */}
+      {/* Main Chat Panel */}
       <main
         className={cn(
           "min-w-0 flex-1 flex-col bg-[var(--signal-canvas)] md:flex",

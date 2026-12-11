@@ -36,6 +36,7 @@ export function GroupInfoDrawer({ open, onClose }: GroupInfoDrawerProps) {
   const { user } = useAuth();
   const {
     activeConversation,
+    wsStatus,
     upsertConversation,
     removeConversationLocal,
     pushToast,
@@ -172,10 +173,16 @@ export function GroupInfoDrawer({ open, onClose }: GroupInfoDrawerProps) {
   }
 
   return (
-    <aside
-      aria-label="Conversation details"
-      className="fixed inset-y-0 right-0 z-40 flex h-full w-80 max-w-full shrink-0 flex-col border-l border-border bg-card shadow-xl md:static md:shadow-none"
-    >
+    <>
+      <div
+        aria-hidden="true"
+        onClick={onClose}
+        className="fixed inset-0 z-30 bg-black/25 backdrop-blur-[1px] xl:hidden"
+      />
+      <aside
+        aria-label="Conversation details"
+        className="fixed inset-y-0 right-0 z-40 flex h-screen max-h-screen w-80 max-w-full shrink-0 flex-col border-l border-border bg-card shadow-xl xl:static xl:h-full xl:shadow-none"
+      >
       <div className="flex items-center justify-between border-b border-border px-4 py-3.5">
         <h3 className="text-sm font-semibold">
           {conv.type === "group" ? "Group Info" : "Contact Info"}
@@ -344,7 +351,11 @@ export function GroupInfoDrawer({ open, onClose }: GroupInfoDrawerProps) {
                       <UserAvatar
                         name={member.user.display_name}
                         avatarUrl={member.user.avatar_url}
-                        isOnline={member.user.is_online}
+                        isOnline={
+                          member.user_id === user.id
+                            ? wsStatus === "connected"
+                            : member.user.is_online
+                        }
                         showPresence
                         size="sm"
                       />
@@ -423,5 +434,6 @@ export function GroupInfoDrawer({ open, onClose }: GroupInfoDrawerProps) {
         ) : null}
       </div>
     </aside>
+    </>
   );
 }

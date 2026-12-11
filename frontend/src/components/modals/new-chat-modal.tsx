@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Loader2, Search, UsersRound, X } from "lucide-react";
+import { Loader2, Search, UserPlus, UsersRound, X } from "lucide-react";
 
 import { UserAvatar } from "@/components/common/user-avatar";
 import { useChat } from "@/components/providers/chat-provider";
@@ -14,12 +14,14 @@ interface NewChatModalProps {
   open: boolean;
   onClose: () => void;
   onSwitchToGroup: () => void;
+  onSwitchToAddContact: () => void;
 }
 
 export function NewChatModal({
   open,
   onClose,
   onSwitchToGroup,
+  onSwitchToAddContact,
 }: NewChatModalProps) {
   const { openDirectChat, pushToast } = useChat();
   const [contacts, setContacts] = useState<Contact[]>([]);
@@ -103,9 +105,9 @@ export function NewChatModal({
       aria-label="New Message"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
     >
-      <div className="flex max-h-[80vh] w-full max-w-md flex-col rounded-2xl border border-border bg-card shadow-xl">
+      <div className="flex max-h-[82vh] w-full max-w-md flex-col rounded-2xl border border-border bg-card shadow-xl">
         <div className="flex items-center justify-between border-b border-border px-5 py-4">
-          <h2 className="text-base font-semibold">New Message</h2>
+          <h2 className="text-base font-semibold">New Conversation</h2>
           <Button
             type="button"
             variant="ghost"
@@ -117,7 +119,7 @@ export function NewChatModal({
           </Button>
         </div>
 
-        <div className="space-y-3 border-b border-border p-4">
+        <div className="space-y-2.5 border-b border-border p-4">
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
@@ -129,20 +131,34 @@ export function NewChatModal({
                 if (next.trim().length < 2) setSearchResults([]);
               }}
               className="pl-9"
+              autoFocus
             />
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onSwitchToGroup();
-            }}
-            className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-[var(--signal-blue)] transition-colors hover:bg-accent"
-          >
-            <UsersRound className="size-4" />
-            <span>Create New Group</span>
-          </button>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onSwitchToGroup();
+              }}
+              className="flex items-center justify-center gap-2 rounded-xl border border-border bg-muted/40 px-3 py-2 text-xs font-medium text-[var(--signal-blue)] transition-colors hover:bg-accent"
+            >
+              <UsersRound className="size-4" />
+              <span>New Group</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onSwitchToAddContact();
+              }}
+              className="flex items-center justify-center gap-2 rounded-xl border border-border bg-muted/40 px-3 py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+            >
+              <UserPlus className="size-4" />
+              <span>Add Contact</span>
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-2">

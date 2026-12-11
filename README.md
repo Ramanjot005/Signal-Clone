@@ -92,6 +92,13 @@ All seeded demo accounts share the local password: **`SignalDemo123!`**
 | `diana` | `+15550104` | Diana Brooks | Member of **Signal Core Team** |
 | `evan` | `+15550105` | Evan Wright | Member of **Signal Core Team** |
 
+### Mock Phone + OTP Registration Flow (Local Evaluation)
+
+1. Navigate to `http://localhost:3000/register`.
+2. **Screen 1 (Phone Number):** Select a country code (with flag), enter any valid 7–15 digit phone number, and click **Continue**.
+3. **Screen 2 (OTP Verification):** No real SMS is sent. In non-production (`APP_ENV != "production"`), the FastAPI backend persists a 6-digit challenge in SQLite (`otp_challenges`) and returns `mock_otp`, which is displayed transparently on screen with a 1-click **Autofill** helper, 6 individual OTP input boxes (with auto-advance, backspace, and paste support), and a 30-second resend countdown.
+4. **Screen 3 (Profile Setup):** Upload an avatar with live preview, set Display Name, optional `@username`, password, and click **Complete Registration**.
+
 ---
 
 ## Key Features Implemented

@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 
 import { MessageStatusIcon } from "@/components/chat/message-status-icon";
+import { SignalLogo } from "@/components/common/signal-logo";
 import { UserAvatar } from "@/components/common/user-avatar";
 import { useAuth } from "@/components/providers/auth-provider";
 import { useChat } from "@/components/providers/chat-provider";
@@ -44,6 +45,7 @@ export function ConversationSidebar({
   } = useChat();
 
   const [query, setQuery] = useState("");
+  const [filterMode, setFilterMode] = useState<"all" | "unread">("all");
   const [messageHits, setMessageHits] = useState<Message[]>([]);
   const [searchingMessages, setSearchingMessages] = useState(false);
 
@@ -75,6 +77,9 @@ export function ConversationSidebar({
   }, [query]);
 
   const filteredConversations = conversations.filter((conv) => {
+    if (filterMode === "unread" && conv.unread_count === 0) {
+      return false;
+    }
     const q = query.trim().toLowerCase();
     if (!q) return true;
     const title = getConversationTitle(conv, currentUserId).toLowerCase();
@@ -82,11 +87,20 @@ export function ConversationSidebar({
     return title.includes(q) || preview.includes(q);
   });
 
+  const unreadConversationCount = conversations.filter(
+    (c) => c.unread_count > 0
+  ).length;
+
   return (
     <div className="flex h-full flex-col">
-      <div className="space-y-3 border-b border-border p-4">
+      {/* Sidebar Header */}
+      <div className="space-y-3 border-b border-border px-4 pt-3.5 pb-3">
         <div className="flex items-center justify-between">
-          <h2 className="text-xl font-semibold tracking-tight">Chats</h2>
+          <div className="flex items-center gap-2.5">
+            <SignalLogo className="size-7 rounded-lg" />
+            <h2 className="text-lg font-semibold tracking-tight">Chats</h2>
+          </div>
+
           <div className="flex items-center gap-1">
             <Button
               type="button"
@@ -95,7 +109,7 @@ export function ConversationSidebar({
               aria-label="New group"
               title="New Group"
               onClick={onNewGroup}
-              className="rounded-xl text-muted-foreground hover:text-foreground"
+              className="rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
             >
               <UsersRound className="size-4" />
             </Button>
@@ -106,17 +120,18 @@ export function ConversationSidebar({
               aria-label="New message"
               title="New Message"
               onClick={onNewChat}
-              className="rounded-xl text-muted-foreground hover:text-foreground"
+              className="rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
             >
               <SquarePen className="size-4" />
             </Button>
           </div>
         </div>
 
+        {/* Search Input */}
         <div className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
-            placeholder="Search chats or messages"
+            placeholder="Search"
             value={query}
             onChange={(e) => {
               const next = e.target.value;
@@ -125,7 +140,7 @@ export function ConversationSidebar({
                 setMessageHits([]);
               }
             }}
-            className="h-9 rounded-full bg-muted/70 pr-8 pl-9 text-sm"
+            className="h-8 rounded-full border-transparent bg-muted/80 pr-8 pl-8.5 text-xs focus-visible:border-border focus-visible:bg-background"
           />
           {query ? (
             <button
@@ -141,18 +156,53 @@ export function ConversationSidebar({
             </button>
           ) : null}
         </div>
+
+        {/* Filter Pills */}
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setFilterMode("all")}
+            className={cn(
+              "rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors",
+              filterMode === "all"
+                ? "bg-[var(--signal-blue)] text-white"
+                : "bg-muted text-muted-foreground hover:text-foreground"
+            )}
+          >
+            All ({conversations.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setFilterMode("unread")}
+            className={cn(
+              "rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors",
+              filterMode === "unread"
+                ? "bg-[var(--signal-blue)] text-white"
+                : "bg-muted text-muted-foreground hover:text-foreground"
+            )}
+          >
+            Unread ({unreadConversationCount})
+          </button>
+        </div>
       </div>
 
+      {/* Conversation List */}
       <div className="flex-1 overflow-y-auto p-2">
         {loadingConversations ? (
           <div className="flex items-center justify-center py-12 text-muted-foreground">
             <Loader2 className="size-5 animate-spin" />
           </div>
         ) : filteredConversations.length === 0 && messageHits.length === 0 ? (
-          <div className="px-4 py-10 text-center">
-            <p className="text-sm font-medium">No conversations yet</p>
+          <div className="px-4 py-12 text-center">
+            <p className="text-sm font-medium">
+              {filterMode === "unread"
+                ? "No unread conversations"
+                : "No conversations yet"}
+            </p>
             <p className="mt-1 text-xs text-muted-foreground">
-              Start a direct chat or create a group using the icons above.
+              {filterMode === "unread"
+                ? "You are all caught up."
+                : "Start a new 1:1 or group conversation using the compose icon above."}
             </p>
           </div>
         ) : (
@@ -178,7 +228,9 @@ export function ConversationSidebar({
                 if (lastMsg.message_type === "system") {
                   previewText = body;
                 } else if (conv.type === "group") {
-                  const prefix = isOwnLast ? "You" : lastMsg.sender_name.split(" ")[0];
+                  const prefix = isOwnLast
+                    ? "You"
+                    : lastMsg.sender_name.split(" ")[0];
                   previewText = `${prefix}: ${body}`;
                 } else {
                   previewText = body;
@@ -193,8 +245,8 @@ export function ConversationSidebar({
                   className={cn(
                     "flex w-full items-center gap-3 rounded-xl px-2.5 py-2.5 text-left transition-colors",
                     isSelected
-                      ? "bg-sidebar-accent"
-                      : "hover:bg-sidebar-accent/60"
+                      ? "bg-sidebar-accent ring-1 ring-border/70"
+                      : "hover:bg-sidebar-accent/55"
                   )}
                 >
                   <UserAvatar
@@ -206,12 +258,28 @@ export function ConversationSidebar({
 
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-sm font-semibold">
+                      <span
+                        className={cn(
+                          "truncate text-[13.5px]",
+                          conv.unread_count > 0 || isSelected
+                            ? "font-semibold text-foreground"
+                            : "font-medium text-foreground"
+                        )}
+                      >
                         {title}
                       </span>
-                      <span className="shrink-0 text-[11px] text-muted-foreground">
+                      <span
+                        className={cn(
+                          "shrink-0 text-[11px] tabular-nums",
+                          conv.unread_count > 0
+                            ? "font-semibold text-[var(--signal-blue)]"
+                            : "text-muted-foreground"
+                        )}
+                      >
                         {formatShortTime(
-                          lastMsg?.created_at ?? conv.last_message_at ?? conv.created_at
+                          lastMsg?.created_at ??
+                            conv.last_message_at ??
+                            conv.created_at
                         )}
                       </span>
                     </div>
@@ -253,7 +321,7 @@ export function ConversationSidebar({
               <div className="mt-3 border-t border-border pt-3">
                 <div className="flex items-center justify-between px-2 pb-1">
                   <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-                    Messages
+                    Messages ({messageHits.length})
                   </span>
                   {searchingMessages ? (
                     <Loader2 className="size-3 animate-spin text-muted-foreground" />

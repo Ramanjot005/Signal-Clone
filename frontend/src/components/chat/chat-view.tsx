@@ -10,13 +10,17 @@ import {
 } from "react";
 import {
   ArrowLeft,
-  Info,
+  ChevronDown,
+  FileText,
   Loader2,
   MessageSquarePlus,
+  PanelRight,
   Paperclip,
+  Phone,
   Search,
   SendHorizontal,
   Smile,
+  Video,
   WifiOff,
   X,
 } from "lucide-react";
@@ -24,13 +28,15 @@ import {
 import { MessageBubble } from "@/components/chat/message-bubble";
 import { SignalLogo } from "@/components/common/signal-logo";
 import { UserAvatar } from "@/components/common/user-avatar";
+import { AttachmentPreviewModal } from "@/components/modals/attachment-preview-modal";
 import { useAuth } from "@/components/providers/auth-provider";
 import { useChat } from "@/components/providers/chat-provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ApiError, attachmentsApi } from "@/lib/api";
+import { ApiError, attachmentsApi, resolveMediaUrl } from "@/lib/api";
 import {
   formatDateDivider,
+  formatFileSize,
   formatLastSeenLabel,
   getConversationAvatar,
   getConversationTitle,
@@ -38,14 +44,32 @@ import {
 } from "@/lib/conversation-helpers";
 import type { Attachment, Message } from "@/types";
 
-const COMPOSER_EMOJIS = ["😀", "😂", "❤️", "👍", "🙏", "🎉", "🔥", "👀"];
+const COMPOSER_EMOJIS = [
+  "😀",
+  "😂",
+  "😊",
+  "😍",
+  "❤️",
+  "👍",
+  "🙏",
+  "🎉",
+  "🔥",
+  "👀",
+  "👏",
+  "🤔",
+];
 
 interface ChatViewProps {
+  infoDrawerOpen: boolean;
   onOpenInfoDrawer: () => void;
   onNewChat: () => void;
 }
 
-export function ChatView({ onOpenInfoDrawer, onNewChat }: ChatViewProps) {
+export function ChatView({
+  infoDrawerOpen,
+  onOpenInfoDrawer,
+  onNewChat,
+}: ChatViewProps) {
   const { user } = useAuth();
   const {
     activeConversation,
@@ -68,7 +92,12 @@ export function ChatView({ onOpenInfoDrawer, onNewChat }: ChatViewProps) {
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [chatSearchOpen, setChatSearchOpen] = useState(false);
   const [chatSearchQuery, setChatSearchQuery] = useState("");
+  const [previewAttachment, setPreviewAttachment] =
+    useState<Attachment | null>(null);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
 
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const typingTimeoutRef = useRef<number | null>(null);
   const isTypingRef = useRef(false);
@@ -95,26 +124,54 @@ export function ChatView({ onOpenInfoDrawer, onNewChat }: ChatViewProps) {
     };
   }, [convId, sendTyping]);
 
+  function handleScroll() {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom =
+      el.scrollHeight - el.scrollTop - el.clientHeight;
+    setShowScrollBottom(distanceFromBottom > 240);
+  }
+
+  function scrollToLatest() {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }
+
+  function handleJumpToMessage(targetId: string) {
+    const el = document.getElementById(`msg-${targetId}`);
+    if (!el) {
+      pushToast({
+        title: "Original message not loaded",
+        body: "Load older messages to view the quoted message.",
+      });
+      return;
+    }
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    setHighlightedId(targetId);
+    window.setTimeout(() => {
+      setHighlightedId((prev) => (prev === targetId ? null : prev));
+    }, 1800);
+  }
+
   if (!activeConversation) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
         <div className="max-w-sm space-y-4">
           <div className="mx-auto flex justify-center">
-            <SignalLogo className="size-16 rounded-3xl" />
+            <SignalLogo className="size-16 rounded-2xl" />
           </div>
           <div className="space-y-1.5">
             <h1 className="text-xl font-semibold tracking-tight">
-              Welcome to Signal Desktop
+              Signal Desktop
             </h1>
-            <p className="text-sm text-muted-foreground">
-              Select a conversation from the sidebar or start a new 1:1 or group
-              message.
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              Select a conversation from the sidebar or start a new direct or
+              group chat.
             </p>
           </div>
           <Button
             type="button"
             onClick={onNewChat}
-            className="rounded-xl bg-[var(--signal-blue)] text-white hover:bg-[var(--signal-blue)]/90"
+            className="h-10 rounded-xl bg-[var(--signal-blue)] px-5 text-white hover:bg-[var(--signal-blue-hover)]"
           >
             <MessageSquarePlus className="size-4" />
             <span>New Message</span>
@@ -206,7 +263,7 @@ export function ChatView({ onOpenInfoDrawer, onNewChat }: ChatViewProps) {
   }
 
   async function handleSend() {
-    if (!convId) return;
+    if (!convId || uploading) return;
     const text = draft.trim();
     if (!text && stagedAttachments.length === 0) return;
 
@@ -237,10 +294,17 @@ export function ChatView({ onOpenInfoDrawer, onNewChat }: ChatViewProps) {
     }
   }
 
+  function notifyCallPlaceholder(kind: "Voice" | "Video") {
+    pushToast({
+      title: `${kind} calling unavailable`,
+      body: `${kind} calls are a UI placeholder in this web demo.`,
+    });
+  }
+
   return (
-    <div className="flex h-full flex-col">
-      {/* Chat Header */}
-      <header className="flex items-center justify-between gap-3 border-b border-border bg-card/80 px-4 py-3 backdrop-blur-xs">
+    <div className="relative flex h-full flex-col">
+      {/* Signal Desktop Chat Header */}
+      <header className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-border bg-card/90 px-4 backdrop-blur-xs">
         <div className="flex min-w-0 items-center gap-3">
           <Button
             type="button"
@@ -253,28 +317,60 @@ export function ChatView({ onOpenInfoDrawer, onNewChat }: ChatViewProps) {
             <ArrowLeft className="size-4" />
           </Button>
 
-          <UserAvatar
-            name={title}
-            avatarUrl={avatarUrl}
-            isOnline={peer?.is_online ?? false}
-            showPresence={activeConversation.type === "direct"}
-          />
+          <button
+            type="button"
+            onClick={onOpenInfoDrawer}
+            className="flex min-w-0 items-center gap-3 rounded-xl py-1 pr-2 text-left transition-colors hover:bg-muted/50"
+          >
+            <UserAvatar
+              name={title}
+              avatarUrl={avatarUrl}
+              isOnline={peer?.is_online ?? false}
+              showPresence={activeConversation.type === "direct"}
+            />
 
-          <div className="min-w-0">
-            <h2 className="truncate text-sm font-semibold">{title}</h2>
-            <p
-              className={
-                typingNames.length > 0
-                  ? "truncate text-xs font-medium text-[var(--signal-blue)]"
-                  : "truncate text-xs text-muted-foreground"
-              }
-            >
-              {subtitle}
-            </p>
-          </div>
+            <div className="min-w-0">
+              <h2 className="truncate text-[14.5px] font-semibold">{title}</h2>
+              <p
+                className={
+                  typingNames.length > 0
+                    ? "truncate text-xs font-medium text-[var(--signal-blue)]"
+                    : "truncate text-xs text-muted-foreground"
+                }
+              >
+                {subtitle}
+              </p>
+            </div>
+          </button>
         </div>
 
         <div className="flex items-center gap-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Video call (unavailable placeholder)"
+            title="Video calling unavailable in this web clone"
+            onClick={() => notifyCallPlaceholder("Video")}
+            className="rounded-lg text-muted-foreground/75 hover:text-foreground"
+          >
+            <Video className="size-4" />
+          </Button>
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Voice call (unavailable placeholder)"
+            title="Voice calling unavailable in this web clone"
+            onClick={() => notifyCallPlaceholder("Voice")}
+            className="rounded-lg text-muted-foreground/75 hover:text-foreground"
+          >
+            <Phone className="size-4" />
+          </Button>
+
+          <div className="mx-1 h-4 w-px bg-border" />
+
           <Button
             type="button"
             variant="ghost"
@@ -285,44 +381,65 @@ export function ChatView({ onOpenInfoDrawer, onNewChat }: ChatViewProps) {
               setChatSearchOpen((o) => !o);
               setChatSearchQuery("");
             }}
+            className={
+              chatSearchOpen
+                ? "rounded-lg bg-accent text-[var(--signal-blue)]"
+                : "rounded-lg text-muted-foreground hover:text-foreground"
+            }
           >
             <Search className="size-4" />
           </Button>
+
           <Button
             type="button"
             variant="ghost"
             size="icon-sm"
             aria-label="Conversation info"
-            title="Conversation info"
+            title="Conversation details"
             onClick={onOpenInfoDrawer}
+            className={
+              infoDrawerOpen
+                ? "rounded-lg bg-accent text-[var(--signal-blue)]"
+                : "rounded-lg text-muted-foreground hover:text-foreground"
+            }
           >
-            <Info className="size-4" />
+            <PanelRight className="size-4" />
           </Button>
         </div>
       </header>
 
       {/* Reconnecting Banner */}
       {wsStatus === "reconnecting" ? (
-        <div className="flex items-center justify-center gap-2 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-700 dark:text-amber-300">
+        <div className="flex items-center justify-center gap-2 border-b border-amber-500/20 bg-amber-500/12 px-3 py-1.5 text-xs font-medium text-amber-700 dark:text-amber-300">
           <WifiOff className="size-3.5" />
-          <span>Connection interrupted — reconnecting and syncing messages...</span>
+          <span>
+            Connection interrupted — reconnecting and syncing missed messages...
+          </span>
         </div>
       ) : null}
 
       {/* In-Chat Search Bar */}
       {chatSearchOpen ? (
         <div className="flex items-center gap-2 border-b border-border bg-muted/40 px-4 py-2">
-          <Search className="size-4 text-muted-foreground" />
+          <Search className="size-3.5 text-muted-foreground" />
           <Input
-            placeholder="Filter loaded messages..."
+            placeholder="Search loaded messages..."
             value={chatSearchQuery}
             onChange={(e) => setChatSearchQuery(e.target.value)}
-            className="h-8 border-0 bg-transparent px-1 text-sm focus-visible:ring-0"
+            className="h-8 border-0 bg-transparent px-1 text-xs focus-visible:ring-0"
+            autoFocus
           />
+          {chatSearchQuery.trim() ? (
+            <span className="shrink-0 text-[11px] text-muted-foreground">
+              {visibleMessages.length} match
+              {visibleMessages.length === 1 ? "" : "es"}
+            </span>
+          ) : null}
           <Button
             type="button"
             variant="ghost"
             size="icon-xs"
+            aria-label="Close message search"
             onClick={() => {
               setChatSearchOpen(false);
               setChatSearchQuery("");
@@ -334,7 +451,11 @@ export function ChatView({ onOpenInfoDrawer, onNewChat }: ChatViewProps) {
       ) : null}
 
       {/* Message List */}
-      <div className="flex-1 overflow-y-auto px-4 py-4 md:px-6">
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleScroll}
+        className="flex-1 overflow-y-auto px-4 py-4 md:px-6"
+      >
         {pagination?.hasMore ? (
           <div className="mb-4 flex justify-center">
             <Button
@@ -360,9 +481,15 @@ export function ChatView({ onOpenInfoDrawer, onNewChat }: ChatViewProps) {
           </div>
         ) : visibleMessages.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-16 text-center">
-            <p className="text-sm font-medium">No messages yet</p>
+            <p className="text-sm font-medium">
+              {chatSearchQuery.trim()
+                ? "No matching messages"
+                : "No messages yet"}
+            </p>
             <p className="mt-1 text-xs text-muted-foreground">
-              Say hello to start the conversation.
+              {chatSearchQuery.trim()
+                ? "Try a different keyword."
+                : "Say hello to start the conversation."}
             </p>
           </div>
         ) : (
@@ -393,9 +520,14 @@ export function ChatView({ onOpenInfoDrawer, onNewChat }: ChatViewProps) {
                   isOwn={msg.sender_id === currentUserId}
                   isGroup={activeConversation.type === "group"}
                   showSenderHeader={showSenderHeader}
+                  isHighlighted={highlightedId === msg.id}
                   currentUserId={currentUserId}
                   onReply={setReplyTo}
-                  onToggleReaction={(id, emoji) => void toggleReaction(id, emoji)}
+                  onToggleReaction={(id, emoji) =>
+                    void toggleReaction(id, emoji)
+                  }
+                  onPreviewAttachment={setPreviewAttachment}
+                  onJumpToMessage={handleJumpToMessage}
                 />
               </Fragment>
             );
@@ -404,7 +536,7 @@ export function ChatView({ onOpenInfoDrawer, onNewChat }: ChatViewProps) {
 
         {typingNames.length > 0 ? (
           <div className="mt-3 flex items-center gap-2">
-            <div className="flex items-center gap-1 rounded-2xl rounded-bl-md bg-[var(--signal-bubble-in)] px-3.5 py-2.5">
+            <div className="flex items-center gap-1 rounded-[18px] rounded-bl-[5px] bg-[var(--signal-bubble-in)] px-3.5 py-2.5">
               <span className="size-1.5 animate-bounce rounded-full bg-muted-foreground [animation-delay:-0.3s]" />
               <span className="size-1.5 animate-bounce rounded-full bg-muted-foreground [animation-delay:-0.15s]" />
               <span className="size-1.5 animate-bounce rounded-full bg-muted-foreground" />
@@ -415,10 +547,22 @@ export function ChatView({ onOpenInfoDrawer, onNewChat }: ChatViewProps) {
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Composer */}
-      <footer className="border-t border-border bg-card/60 px-4 py-3">
+      {/* Scroll-to-latest Floating Button */}
+      {showScrollBottom ? (
+        <button
+          type="button"
+          onClick={scrollToLatest}
+          aria-label="Scroll to latest messages"
+          className="absolute right-5 bottom-20 z-20 flex size-9 items-center justify-center rounded-full border border-border bg-card text-foreground shadow-md transition-transform hover:scale-105"
+        >
+          <ChevronDown className="size-4" />
+        </button>
+      ) : null}
+
+      {/* Message Composer */}
+      <footer className="border-t border-border bg-card/80 px-4 py-3">
         {replyTo ? (
-          <div className="mb-2 flex items-center justify-between rounded-xl border-l-2 border-[var(--signal-blue)] bg-muted/60 px-3 py-1.5 text-xs">
+          <div className="mb-2 flex items-center justify-between rounded-xl border-l-[3px] border-[var(--signal-blue)] bg-muted/60 px-3 py-1.5 text-xs">
             <div className="min-w-0">
               <p className="font-semibold text-[var(--signal-blue)]">
                 Replying to {replyTo.sender_name}
@@ -438,30 +582,55 @@ export function ChatView({ onOpenInfoDrawer, onNewChat }: ChatViewProps) {
           </div>
         ) : null}
 
-        {stagedAttachments.length > 0 ? (
-          <div className="mb-2 flex flex-wrap gap-2">
-            {stagedAttachments.map((att) => (
-              <div
-                key={att.id}
-                className="flex items-center gap-2 rounded-xl border border-border bg-muted/70 px-2.5 py-1 text-xs"
-              >
-                <span className="max-w-40 truncate font-medium">
-                  {att.file_name}
-                </span>
-                <button
-                  type="button"
-                  aria-label={`Remove ${att.file_name}`}
-                  onClick={() =>
-                    setStagedAttachments((prev) =>
-                      prev.filter((a) => a.id !== att.id)
-                    )
-                  }
-                  className="text-muted-foreground hover:text-destructive"
+        {stagedAttachments.length > 0 || uploading ? (
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            {stagedAttachments.map((att) => {
+              const isImage = att.mime_type.startsWith("image/");
+              const url = resolveMediaUrl(att.url);
+              return (
+                <div
+                  key={att.id}
+                  className="flex items-center gap-2 rounded-xl border border-border bg-muted/70 px-2.5 py-1.5 text-xs"
                 >
-                  <X className="size-3.5" />
-                </button>
+                  {isImage && url ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={url}
+                      alt={att.file_name}
+                      className="size-7 rounded-md object-cover"
+                    />
+                  ) : (
+                    <FileText className="size-4 text-muted-foreground" />
+                  )}
+                  <div className="min-w-0">
+                    <p className="max-w-36 truncate font-medium">
+                      {att.file_name}
+                    </p>
+                    <p className="text-[10px] text-muted-foreground">
+                      {formatFileSize(att.file_size)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${att.file_name}`}
+                    onClick={() =>
+                      setStagedAttachments((prev) =>
+                        prev.filter((a) => a.id !== att.id)
+                      )
+                    }
+                    className="rounded-full p-0.5 text-muted-foreground hover:text-destructive"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </div>
+              );
+            })}
+            {uploading ? (
+              <div className="flex items-center gap-1.5 rounded-xl border border-border bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground">
+                <Loader2 className="size-3.5 animate-spin" />
+                <span>Uploading...</span>
               </div>
-            ))}
+            ) : null}
           </div>
         ) : null}
 
@@ -478,6 +647,7 @@ export function ChatView({ onOpenInfoDrawer, onNewChat }: ChatViewProps) {
             <input
               type="file"
               multiple
+              disabled={uploading}
               className="sr-only"
               onChange={handleFileSelect}
             />
@@ -485,7 +655,7 @@ export function ChatView({ onOpenInfoDrawer, onNewChat }: ChatViewProps) {
 
           <div className="relative flex-1">
             {emojiOpen ? (
-              <div className="absolute bottom-12 left-0 z-20 flex items-center gap-1 rounded-2xl border border-border bg-card p-2 shadow-lg">
+              <div className="absolute bottom-12 left-0 z-20 grid grid-cols-6 gap-1 rounded-2xl border border-border bg-card p-2 shadow-lg">
                 {COMPOSER_EMOJIS.map((emoji) => (
                   <button
                     key={emoji}
@@ -502,7 +672,7 @@ export function ChatView({ onOpenInfoDrawer, onNewChat }: ChatViewProps) {
               </div>
             ) : null}
 
-            <div className="flex items-end rounded-2xl border border-border bg-background px-3 py-1.5 focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/25">
+            <div className="flex items-end rounded-2xl border border-border bg-background px-3 py-1.5 focus-within:border-[var(--signal-blue)] focus-within:ring-2 focus-within:ring-[var(--signal-blue)]/20">
               <button
                 type="button"
                 aria-label="Insert emoji"
@@ -531,12 +701,17 @@ export function ChatView({ onOpenInfoDrawer, onNewChat }: ChatViewProps) {
               uploading || (!draft.trim() && stagedAttachments.length === 0)
             }
             onClick={() => void handleSend()}
-            className="size-10 shrink-0 rounded-full bg-[var(--signal-blue)] text-white hover:bg-[var(--signal-blue)]/90 disabled:opacity-40"
+            className="size-10 shrink-0 rounded-full bg-[var(--signal-blue)] text-white hover:bg-[var(--signal-blue-hover)] disabled:opacity-40"
           >
             <SendHorizontal className="size-4" />
           </Button>
         </div>
       </footer>
+
+      <AttachmentPreviewModal
+        attachment={previewAttachment}
+        onClose={() => setPreviewAttachment(null)}
+      />
     </div>
   );
 }

@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { UserAvatar } from "@/components/common/user-avatar";
+import { AddContactModal } from "@/components/modals/add-contact-modal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -40,6 +41,7 @@ export function ContactsPanel({ onStartChat }: ContactsPanelProps) {
   const [directoryResults, setDirectoryResults] = useState<User[]>([]);
   const [searchingDirectory, setSearchingDirectory] = useState(false);
 
+  const [addModalOpen, setAddModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [nicknameDraft, setNicknameDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -179,16 +181,29 @@ export function ContactsPanel({ onStartChat }: ContactsPanelProps) {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="space-y-3 border-b border-border p-4">
+      <div className="space-y-3 border-b border-border px-4 pt-3.5 pb-3">
         <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold tracking-tight">Contacts</h2>
-          <Badge variant="secondary">{contacts.length}</Badge>
+          <div className="flex items-center gap-2">
+            <h2 className="text-lg font-semibold tracking-tight">Contacts</h2>
+            <Badge variant="secondary">{contacts.length}</Badge>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Add contact"
+            title="Add Contact"
+            onClick={() => setAddModalOpen(true)}
+            className="rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <UserPlus className="size-4" />
+          </Button>
         </div>
 
         <div className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
-            placeholder="Search contacts or find users..."
+            placeholder="Search contacts or find users"
             value={query}
             onChange={(e) => {
               const next = e.target.value;
@@ -197,7 +212,7 @@ export function ContactsPanel({ onStartChat }: ContactsPanelProps) {
                 setDirectoryResults([]);
               }
             }}
-            className="h-9 rounded-full bg-muted/60 pl-9 text-sm"
+            className="h-8 rounded-full border-transparent bg-muted/80 pl-8.5 text-xs focus-visible:border-border focus-visible:bg-background"
           />
         </div>
 
@@ -206,7 +221,7 @@ export function ContactsPanel({ onStartChat }: ContactsPanelProps) {
         ) : null}
       </div>
 
-      <div className="flex-1 space-y-4 overflow-y-auto p-3">
+      <div className="flex-1 space-y-4 overflow-y-auto p-2.5">
         {loading ? (
           <div className="flex items-center justify-center py-8 text-muted-foreground">
             <Loader2 className="size-5 animate-spin" />
@@ -220,8 +235,8 @@ export function ContactsPanel({ onStartChat }: ContactsPanelProps) {
 
               {filteredContacts.length === 0 ? (
                 <p className="px-2 py-4 text-xs text-muted-foreground">
-                  No matching contacts. Search by username or phone above to add
-                  people.
+                  No matching contacts. Click the add icon above or search by
+                  username/phone.
                 </p>
               ) : (
                 filteredContacts.map((contact) => {
@@ -274,7 +289,7 @@ export function ContactsPanel({ onStartChat }: ContactsPanelProps) {
                             </div>
                           ) : (
                             <div className="flex items-center gap-1.5">
-                              <span className="truncate text-sm font-medium">
+                              <span className="truncate text-[13.5px] font-medium">
                                 {title}
                               </span>
                               {contact.is_blocked ? (
@@ -396,7 +411,7 @@ export function ContactsPanel({ onStartChat }: ContactsPanelProps) {
                         type="button"
                         size="xs"
                         onClick={() => handleAddContact(found.id)}
-                        className="rounded-lg bg-[var(--signal-blue)] text-white hover:bg-[var(--signal-blue)]/90"
+                        className="rounded-lg bg-[var(--signal-blue)] text-white hover:bg-[var(--signal-blue-hover)]"
                       >
                         <UserPlus className="size-3" />
                         Add
@@ -409,6 +424,17 @@ export function ContactsPanel({ onStartChat }: ContactsPanelProps) {
           </>
         )}
       </div>
+
+      <AddContactModal
+        key={addModalOpen ? "add-contact-open" : "add-contact-closed"}
+        open={addModalOpen}
+        onClose={() => setAddModalOpen(false)}
+        onAdded={(created) =>
+          setContacts((prev) =>
+            prev.some((c) => c.id === created.id) ? prev : [created, ...prev]
+          )
+        }
+      />
     </div>
   );
 }

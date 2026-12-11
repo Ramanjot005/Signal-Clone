@@ -1,5 +1,7 @@
 "use client";
 
+import { useState } from "react";
+
 import { resolveMediaUrl } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -46,6 +48,9 @@ export function UserAvatar({
   className,
 }: UserAvatarProps) {
   const resolved = resolveMediaUrl(avatarUrl);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const showImage = Boolean(resolved) && failedUrl !== resolved;
+
   const sizeClass =
     size === "sm"
       ? "size-8 text-xs"
@@ -55,11 +60,12 @@ export function UserAvatar({
 
   return (
     <div className={cn("relative inline-flex shrink-0", className)}>
-      {resolved ? (
+      {showImage && resolved ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
           src={resolved}
           alt={name}
+          onError={() => setFailedUrl(resolved)}
           className={cn(
             "rounded-full object-cover ring-1 ring-border",
             sizeClass

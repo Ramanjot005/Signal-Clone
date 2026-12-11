@@ -14,8 +14,13 @@ def normalize_identifier(value: str) -> str:
     cleaned = value.strip()
     if cleaned.startswith("@"):
         cleaned = cleaned[1:]
-    if PHONE_RE.match(cleaned.replace(" ", "").replace("-", "")):
-        compact = cleaned.replace(" ", "").replace("-", "")
+    compact = (
+        cleaned.replace(" ", "")
+        .replace("-", "")
+        .replace("(", "")
+        .replace(")", "")
+    )
+    if PHONE_RE.match(compact):
         return compact if compact.startswith("+") else f"+{compact}"
     return cleaned.lower()
 
@@ -90,7 +95,13 @@ class RegisterIn(BaseModel):
     def validate_phone(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        compact = value.strip().replace(" ", "").replace("-", "")
+        compact = (
+            value.strip()
+            .replace(" ", "")
+            .replace("-", "")
+            .replace("(", "")
+            .replace(")", "")
+        )
         if not compact.startswith("+"):
             compact = f"+{compact}"
         if not PHONE_RE.match(compact):

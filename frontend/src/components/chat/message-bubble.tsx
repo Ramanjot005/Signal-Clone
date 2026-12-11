@@ -8,18 +8,38 @@ import { UserAvatar } from "@/components/common/user-avatar";
 import { resolveMediaUrl } from "@/lib/api";
 import { formatFileSize } from "@/lib/conversation-helpers";
 import { cn } from "@/lib/utils";
-import type { Message } from "@/types";
+import type { Attachment, Message } from "@/types";
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+
+const SENDER_NAME_COLORS = [
+  "text-blue-600 dark:text-blue-400",
+  "text-emerald-600 dark:text-emerald-400",
+  "text-violet-600 dark:text-violet-400",
+  "text-amber-600 dark:text-amber-400",
+  "text-rose-600 dark:text-rose-400",
+  "text-cyan-600 dark:text-cyan-400",
+];
+
+function getSenderColor(seed: string): string {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return SENDER_NAME_COLORS[hash % SENDER_NAME_COLORS.length];
+}
 
 interface MessageBubbleProps {
   message: Message;
   isOwn: boolean;
   isGroup: boolean;
   showSenderHeader: boolean;
+  isHighlighted?: boolean;
   currentUserId: string;
   onReply: (message: Message) => void;
   onToggleReaction: (messageId: string, emoji: string) => void;
+  onPreviewAttachment: (attachment: Attachment) => void;
+  onJumpToMessage?: (messageId: string) => void;
 }
 
 export function MessageBubble({
@@ -27,16 +47,19 @@ export function MessageBubble({
   isOwn,
   isGroup,
   showSenderHeader,
+  isHighlighted = false,
   currentUserId,
   onReply,
   onToggleReaction,
+  onPreviewAttachment,
+  onJumpToMessage,
 }: MessageBubbleProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
 
   if (message.message_type === "system") {
     return (
-      <div className="my-2 flex justify-center">
-        <span className="rounded-full bg-muted/80 px-3 py-1 text-xs text-muted-foreground">
+      <div className="my-2.5 flex justify-center">
+        <span className="rounded-full bg-muted px-3 py-1 text-[11px] font-medium text-muted-foreground">
           {message.content}
         </span>
       </div>
@@ -48,7 +71,6 @@ export function MessageBubble({
     minute: "2-digit",
   });
 
-  // Group reactions by emoji
   const reactionSummary = new Map<
     string,
     { count: number; reactedByMe: boolean }
@@ -67,20 +89,21 @@ export function MessageBubble({
 
   return (
     <div
+      id={`msg-${message.id}`}
       className={cn(
-        "group relative flex items-end gap-2",
+        "group relative flex items-end gap-2 rounded-xl px-1 transition-colors",
         isOwn ? "justify-end" : "justify-start",
-        showSenderHeader ? "mt-3" : "mt-0.5"
+        showSenderHeader ? "mt-3" : "mt-0.5",
+        isHighlighted && "bg-[var(--signal-blue)]/10"
       )}
     >
       {!isOwn && isGroup ? (
-        <div className="w-7 shrink-0">
+        <div className="w-8 shrink-0">
           {showSenderHeader ? (
             <UserAvatar
               name={message.sender_name}
               avatarUrl={message.sender_avatar_url}
               size="sm"
-              className="size-7"
             />
           ) : null}
         </div>
@@ -88,11 +111,11 @@ export function MessageBubble({
 
       <div
         className={cn(
-          "relative flex max-w-[78%] min-w-0 flex-col md:max-w-[65%]",
+          "relative flex max-w-[78%] min-w-0 flex-col md:max-w-[64%]",
           isOwn ? "items-end" : "items-start"
         )}
       >
-        {/* Hover action toolbar */}
+        {/* Hover/Focus Action Toolbar */}
         <div
           className={cn(
             "absolute top-1 z-10 flex items-center gap-0.5 rounded-full border border-border bg-card/95 px-1 py-0.5 opacity-0 shadow-sm backdrop-blur-xs transition-opacity group-hover:opacity-100 focus-within:opacity-100",
@@ -102,6 +125,7 @@ export function MessageBubble({
           <button
             type="button"
             title="React"
+            aria-label="Add reaction"
             onClick={() => setPickerOpen((o) => !o)}
             className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
           >
@@ -110,6 +134,7 @@ export function MessageBubble({
           <button
             type="button"
             title="Reply"
+            aria-label="Reply to message"
             onClick={() => onReply(message)}
             className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
           >
@@ -142,32 +167,41 @@ export function MessageBubble({
 
         <div
           className={cn(
-            "rounded-2xl px-3.5 py-2 text-sm shadow-xs",
+            "rounded-[18px] px-3.5 py-2 text-[14px] shadow-2xs",
             isOwn
-              ? "rounded-br-md bg-[var(--signal-bubble-out)] text-[var(--signal-bubble-out-foreground)]"
-              : "rounded-bl-md bg-[var(--signal-bubble-in)] text-[var(--signal-bubble-in-foreground)]"
+              ? "rounded-br-[5px] bg-[var(--signal-bubble-out)] text-[var(--signal-bubble-out-foreground)]"
+              : "rounded-bl-[5px] bg-[var(--signal-bubble-in)] text-[var(--signal-bubble-in-foreground)]"
           )}
         >
           {!isOwn && isGroup && showSenderHeader ? (
-            <p className="mb-0.5 text-xs font-semibold text-[var(--signal-blue)]">
+            <p
+              className={cn(
+                "mb-0.5 text-xs font-semibold",
+                getSenderColor(message.sender_id ?? message.sender_name)
+              )}
+            >
               {message.sender_name}
             </p>
           ) : null}
 
           {message.reply_to ? (
-            <div
+            <button
+              type="button"
+              onClick={() =>
+                message.reply_to && onJumpToMessage?.(message.reply_to.id)
+              }
               className={cn(
-                "mb-1.5 rounded-lg border-l-2 px-2.5 py-1 text-xs",
+                "mb-1.5 block w-full rounded-lg border-l-[3px] px-2.5 py-1 text-left text-xs transition-opacity hover:opacity-90",
                 isOwn
-                  ? "border-white/70 bg-white/15 text-white/90"
-                  : "border-[var(--signal-blue)] bg-background/60 text-foreground/80"
+                  ? "border-white/80 bg-white/15 text-white/95"
+                  : "border-[var(--signal-blue)] bg-background/70 text-foreground/85"
               )}
             >
               <p className="font-semibold">{message.reply_to.sender_name}</p>
               <p className="line-clamp-1 opacity-85">
                 {message.reply_to.content || "Attachment"}
               </p>
-            </div>
+            </button>
           ) : null}
 
           {message.attachments.length > 0 ? (
@@ -177,20 +211,19 @@ export function MessageBubble({
                 const isImage = att.mime_type.startsWith("image/");
                 if (isImage) {
                   return (
-                    <a
+                    <button
                       key={att.id}
-                      href={url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="block overflow-hidden rounded-xl"
+                      type="button"
+                      onClick={() => onPreviewAttachment(att)}
+                      className="block overflow-hidden rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={url}
                         alt={att.file_name}
-                        className="max-h-64 max-w-full rounded-xl object-cover"
+                        className="max-h-64 max-w-full rounded-xl object-cover transition-transform hover:scale-[1.01]"
                       />
-                    </a>
+                    </button>
                   );
                 }
                 return (
@@ -201,8 +234,8 @@ export function MessageBubble({
                     className={cn(
                       "flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs transition-colors",
                       isOwn
-                        ? "bg-white/15 hover:bg-white/20"
-                        : "bg-background/70 hover:bg-background"
+                        ? "bg-white/15 hover:bg-white/25"
+                        : "bg-background/80 hover:bg-background"
                     )}
                   >
                     <FileText className="size-4 shrink-0" />
@@ -220,15 +253,15 @@ export function MessageBubble({
           ) : null}
 
           {message.content ? (
-            <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed">
+            <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-[1.42]">
               {message.content}
             </p>
           ) : null}
 
           <div
             className={cn(
-              "mt-1 flex items-center justify-end gap-1 text-[10px]",
-              isOwn ? "text-white/75" : "text-muted-foreground"
+              "mt-1 flex items-center justify-end gap-1 text-[10.5px] tabular-nums",
+              isOwn ? "text-white/80" : "text-muted-foreground"
             )}
           >
             <span>{timeLabel}</span>
@@ -251,7 +284,7 @@ export function MessageBubble({
                 type="button"
                 onClick={() => onToggleReaction(message.id, emoji)}
                 className={cn(
-                  "inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs shadow-xs transition-colors",
+                  "inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs shadow-2xs transition-colors",
                   info.reactedByMe
                     ? "border-[var(--signal-blue)] bg-accent text-foreground"
                     : "border-border bg-card text-muted-foreground hover:bg-muted"

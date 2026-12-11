@@ -24,11 +24,11 @@ const THEME_CHANGE_EVENT = "signal-theme-change";
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 function readStoredTheme(): ThemeMode {
-  if (typeof window === "undefined") return "system";
+  if (typeof window === "undefined") return "light";
   const stored = window.localStorage.getItem(STORAGE_KEY);
   return stored === "light" || stored === "dark" || stored === "system"
     ? stored
-    : "system";
+    : "light";
 }
 
 function subscribeThemeStore(callback: () => void): () => void {
@@ -57,7 +57,7 @@ function getSnapshot(): string {
 }
 
 function getServerSnapshot(): string {
-  return "system:light";
+  return "light:light";
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {

@@ -19,6 +19,13 @@ def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def ensure_utc(dt: datetime) -> datetime:
+    """Normalize SQLite naive datetimes as UTC-aware datetimes."""
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
 def generate_uuid() -> str:
     """Return a string UUID4 identifier."""
     return str(uuid4())

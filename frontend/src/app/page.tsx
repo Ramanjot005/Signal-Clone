@@ -1,124 +1,142 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CheckCircle2, Lock, Radio, ServerCrash } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Loader2 } from "lucide-react";
 
-import { SignalLogo } from "@/components/common/signal-logo";
-import { AppShell } from "@/components/layout/app-shell";
-import { Button } from "@/components/ui/button";
-import { env } from "@/lib/env";
+import { ChatView } from "@/components/chat/chat-view";
+import { ToastStack } from "@/components/common/toast-stack";
+import { ContactsPanel } from "@/components/contacts/contacts-panel";
+import { AppShell, type AppSection } from "@/components/layout/app-shell";
+import { CreateGroupModal } from "@/components/modals/create-group-modal";
+import { GroupInfoDrawer } from "@/components/modals/group-info-drawer";
+import { NewChatModal } from "@/components/modals/new-chat-modal";
+import { ProfileSettingsModal } from "@/components/modals/profile-settings-modal";
+import { useAuth } from "@/components/providers/auth-provider";
+import { ChatProvider, useChat } from "@/components/providers/chat-provider";
+import { ConversationSidebar } from "@/components/sidebar/conversation-sidebar";
+import type { User } from "@/types";
 
-interface HealthResponse {
-  status: string;
-  database: string;
-  environment: string;
+function SignalWorkspace({
+  user,
+  onLogout,
+}: {
+  user: User;
+  onLogout: () => Promise<void>;
+}) {
+  const {
+    conversations,
+    activeConversationId,
+    openDirectChat,
+  } = useChat();
+
+  const [activeSection, setActiveSection] = useState<AppSection>("chats");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [newChatOpen, setNewChatOpen] = useState(false);
+  const [newGroupOpen, setNewGroupOpen] = useState(false);
+  const [infoDrawerOpen, setInfoDrawerOpen] = useState(false);
+
+  const unreadTotal = conversations.reduce(
+    (sum, c) => sum + c.unread_count,
+    0
+  );
+
+  const sidebar =
+    activeSection === "contacts" ? (
+      <ContactsPanel
+        onStartChat={async (peerUserId) => {
+          await openDirectChat(peerUserId);
+          setActiveSection("chats");
+        }}
+      />
+    ) : (
+      <ConversationSidebar
+        onNewChat={() => setNewChatOpen(true)}
+        onNewGroup={() => setNewGroupOpen(true)}
+      />
+    );
+
+  return (
+    <>
+      <AppShell
+        user={user}
+        sidebar={sidebar}
+        activeSection={activeSection}
+        unreadTotal={unreadTotal}
+        mobileShowMain={Boolean(activeConversationId) && activeSection === "chats"}
+        onSelectSection={setActiveSection}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onLogout={onLogout}
+      >
+        <div className="flex min-h-0 flex-1">
+          <div className="flex min-w-0 flex-1 flex-col">
+            <ChatView
+              onOpenInfoDrawer={() => setInfoDrawerOpen((o) => !o)}
+              onNewChat={() => setNewChatOpen(true)}
+            />
+          </div>
+
+          <GroupInfoDrawer
+            open={infoDrawerOpen && Boolean(activeConversationId)}
+            onClose={() => setInfoDrawerOpen(false)}
+          />
+        </div>
+      </AppShell>
+
+      <ProfileSettingsModal
+        key={user.id + (settingsOpen ? "-open" : "-closed")}
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+      />
+
+      <NewChatModal
+        key={newChatOpen ? "new-chat-open" : "new-chat-closed"}
+        open={newChatOpen}
+        onClose={() => setNewChatOpen(false)}
+        onSwitchToGroup={() => setNewGroupOpen(true)}
+      />
+
+      <CreateGroupModal
+        key={newGroupOpen ? "new-group-open" : "new-group-closed"}
+        open={newGroupOpen}
+        onClose={() => setNewGroupOpen(false)}
+      />
+
+      <ToastStack />
+    </>
+  );
 }
 
 export default function HomePage() {
-  const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const router = useRouter();
+  const { user, isLoading, logout } = useAuth();
 
   useEffect(() => {
-    let active = true;
-    fetch(`${env.apiUrl}/health`)
-      .then(async (res) => {
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
-        }
-        return (await res.json()) as HealthResponse;
-      })
-      .then((data) => {
-        if (active) {
-          setHealth(data);
-          setError(null);
-        }
-      })
-      .catch((err: unknown) => {
-        if (active) {
-          setError(err instanceof Error ? err.message : "Backend offline");
-        }
-      });
+    if (!isLoading && !user) {
+      router.replace("/login");
+    }
+  }, [isLoading, user, router]);
 
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const sidebarPlaceholder = (
-    <div className="flex h-full flex-col justify-between p-4">
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold tracking-tight">Chats</h2>
-          <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-medium text-[var(--signal-blue)]">
-            Phase 1
-          </span>
+  if (isLoading || !user) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background text-foreground">
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Loader2 className="size-4 animate-spin" />
+          <span>Restoring Signal session...</span>
         </div>
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          Design system, Tailwind v4 tokens, shadcn/ui primitives, Lucide icons,
-          and theme foundations are configured.
-        </p>
       </div>
-      <div className="rounded-xl border border-border bg-card p-3 text-xs text-muted-foreground">
-        Authentication, contacts, and real-time chat views will be connected in
-        subsequent phases.
-      </div>
-    </div>
-  );
+    );
+  }
 
   return (
-    <AppShell sidebar={sidebarPlaceholder} activeSection="chats">
-      <div className="flex flex-1 items-center justify-center p-6">
-        <div className="w-full max-w-md space-y-6 rounded-2xl border border-border bg-card p-8 text-center shadow-sm">
-          <div className="flex justify-center">
-            <SignalLogo className="size-14 rounded-2xl" />
-          </div>
-
-          <div className="space-y-2">
-            <h1 className="text-2xl font-semibold tracking-tight">
-              Signal Desktop Clone
-            </h1>
-            <p className="text-sm text-muted-foreground">
-              Phase 1 frontend foundation ready with Next.js App Router,
-              Tailwind CSS, shadcn/ui, Lucide icons, and light/dark themes.
-            </p>
-          </div>
-
-          <div className="rounded-xl border border-border bg-muted/50 p-4 text-left text-sm">
-            <div className="flex items-center justify-between">
-              <span className="flex items-center gap-2 font-medium">
-                <Radio className="size-4 text-[var(--signal-blue)]" />
-                Backend API Status
-              </span>
-              {health ? (
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--signal-online)]">
-                  <CheckCircle2 className="size-3.5" />
-                  {health.status.toUpperCase()} ({health.database})
-                </span>
-              ) : error ? (
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-destructive">
-                  <ServerCrash className="size-3.5" />
-                  Unreachable ({error})
-                </span>
-              ) : (
-                <span className="text-xs text-muted-foreground">
-                  Checking...
-                </span>
-              )}
-            </div>
-          </div>
-
-          <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
-            <Lock className="size-3.5" />
-            <span>Phase 2 will add Auth, OTP verification &amp; Contacts</span>
-          </div>
-
-          <div className="flex justify-center gap-3">
-            <Button type="button" variant="default" disabled>
-              Chat Workspace (Next Phase)
-            </Button>
-          </div>
-        </div>
-      </div>
-    </AppShell>
+    <ChatProvider key={user.id}>
+      <SignalWorkspace
+        user={user}
+        onLogout={async () => {
+          await logout();
+          router.replace("/login");
+        }}
+      />
+    </ChatProvider>
   );
 }

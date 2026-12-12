@@ -151,6 +151,14 @@ npm run build
 
 ## Production Deployment
 
+### Live Deployment
+
+- **Frontend (Live Website):** https://signal-clone-lilac.vercel.app
+- **Backend API:** https://signal-clone-3028.onrender.com
+- **API Documentation:** https://signal-clone-3028.onrender.com/docs
+- **Backend Health Check:** https://signal-clone-3028.onrender.com/health
+
+
 Production Dockerfiles ([backend/Dockerfile](backend/Dockerfile), [frontend/Dockerfile](frontend/Dockerfile)), [docker-compose.yml](docker-compose.yml), and full hosting instructions are documented in [docs/deployment.md](docs/deployment.md) and [docs/architecture.md](docs/architecture.md).
 
 - **API Specification:** See [docs/api-spec.md](docs/api-spec.md) for full REST and WebSocket event contracts.

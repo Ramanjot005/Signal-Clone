@@ -80,7 +80,7 @@ npm run dev
 
 ## Demo Accounts (Seeded Idempotently)
 
-Run `.\.venv\Scripts\python.exe -m app.db.seed` inside `backend/`. Re-running is safe and does not overwrite existing user passwords or delete existing data.
+Run `.\.venv\Scripts\python.exe -m app.db.seed` inside `backend/` (or set `SEED_DEMO_DATA=true` in production environments such as Render). Re-running is safe and does not overwrite existing user passwords or delete existing data.
 
 All seeded demo accounts share the local password: **`SignalDemo123!`**
 

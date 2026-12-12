@@ -12,6 +12,7 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-https://localhost}
       AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-true}
       AUTH_COOKIE_SAMESITE: ${AUTH_COOKIE_SAMESITE:-lax}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-false}
     volumes:
       - signal_sqlite_data:/data
       - signal_uploads:/uploads

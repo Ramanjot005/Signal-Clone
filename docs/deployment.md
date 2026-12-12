@@ -42,12 +42,50 @@ This guide covers deploying Signal Desktop Clone with persistent SQLite storage,
 | `CORS_ORIGINS` | `https://your-frontend-domain.com` |
 | `AUTH_COOKIE_SECURE` | `true` |
 | `AUTH_COOKIE_SAMESITE` | `lax` (same-site/proxy) or `none` (cross-domain HTTPS) |
+| `SEED_DEMO_DATA` | `false` (default) or `true` to idempotently seed demo accounts on startup |
 
 ### Frontend (`frontend/.env.local` / Build Args)
 | Variable | Example |
 |---|---|
 | `NEXT_PUBLIC_API_URL` | `https://api.yourdomain.com` |
 | `NEXT_PUBLIC_WS_URL` | `wss://api.yourdomain.com` |
+
+---
+
+## Seeding Demo Accounts on Render (Production)
+
+The backend runs `alembic upgrade head` on startup, which creates empty database tables without demo users. To make the 5 demo accounts (`alice`, `bob`, `charlie`, `diana`, `evan`) available safely in production without overwriting existing passwords or deleting data:
+
+### Option A: Automatic Idempotent Startup Seeding (Recommended for Render)
+
+Works on **all Render plans** (including Free tier without Shell access) and both **Docker** (`backend/Dockerfile`) and **Python** runtimes:
+
+1. Open your backend service in the **Render Dashboard** → **Environment**.
+2. Set `SEED_DEMO_DATA=true`.
+3. Verify your cross-origin auth settings if your frontend is hosted on Vercel:
+   - `APP_ENV=production`
+   - `CORS_ORIGINS=https://signal-clone-lilac.vercel.app` (exact origin, no trailing slash)
+   - `AUTH_COOKIE_SECURE=true`
+   - `AUTH_COOKIE_SAMESITE=none`
+4. Click **Save, rebuild, and deploy** (or **Manual Deploy** → **Deploy latest commit**).
+
+On boot, after `alembic upgrade head` finishes, FastAPI runs the idempotent demo seeder during startup:
+- Creates any missing demo accounts (`alice`, `bob`, `charlie`, `diana`, `evan`) with Argon2-hashed demo credentials and generated avatar PNGs.
+- Safely seeds demo contacts, 1:1 chats, and the `Signal Core Team` group conversation.
+- Never overwrites existing user passwords, never deletes data, and never creates duplicate users.
+
+> **Ephemeral vs. Persistent Disk Note:** Render Free web services reset their local filesystem on redeploy/spin-down. Keeping `SEED_DEMO_DATA=true` ensures demo accounts are recreated cleanly on every cold start. On paid Render instances with a Persistent Disk mounted at `/data` and `/uploads`, you may keep `SEED_DEMO_DATA=true` (re-runs are a no-op) or set it back to `false` after the initial deploy.
+
+### Option B: Manual One-Off Seed via Render Shell (Paid Render Plans)
+
+If you prefer not to enable startup seeding and your Render plan includes Shell access:
+
+1. Open your Render backend service → **Shell**.
+2. Run the migrations check and idempotent seed module:
+
+```sh
+alembic upgrade head && python -m app.db.seed
+```
 
 ---
 

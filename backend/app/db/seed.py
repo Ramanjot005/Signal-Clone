@@ -1,4 +1,6 @@
+from collections.abc import Callable
 from datetime import timedelta
+import logging
 from pathlib import Path
 import struct
 import zlib
@@ -8,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.core.security import hash_password
-from app.db.base import utc_now
+from app.db.base import ensure_utc, utc_now
 from app.db.session import SessionLocal
 from app.models import (
     Contact,
@@ -19,6 +21,8 @@ from app.models import (
     Reaction,
     User,
 )
+
+logger = logging.getLogger(__name__)
 
 DEMO_USERS = [
     {
@@ -102,7 +106,10 @@ def _ensure_seed_avatar(
 
 
 def _get_or_create_user(
-    db: Session, settings: Settings, spec: dict, password_hash: str
+    db: Session,
+    settings: Settings,
+    spec: dict,
+    get_password_hash: Callable[[], str],
 ) -> User:
     avatar_url = _ensure_seed_avatar(settings, spec["username"], spec["rgb"])
     user = db.scalar(select(User).where(User.username == spec["username"]))
@@ -111,10 +118,15 @@ def _get_or_create_user(
             user.avatar_url = avatar_url
         return user
 
+    phone_taken = db.scalar(
+        select(User.id).where(User.phone_number == spec["phone_number"])
+    )
+    phone_number = None if phone_taken is not None else spec["phone_number"]
+
     user = User(
         username=spec["username"],
-        phone_number=spec["phone_number"],
-        password_hash=password_hash,
+        phone_number=phone_number,
+        password_hash=get_password_hash(),
         display_name=spec["display_name"],
         avatar_url=avatar_url,
         about=spec["about"],
@@ -214,7 +226,10 @@ def _ensure_message(
             )
         )
 
-    if conversation.last_message_at is None or conversation.last_message_at < created_at:
+    if (
+        conversation.last_message_at is None
+        or ensure_utc(conversation.last_message_at) < ensure_utc(created_at)
+    ):
         conversation.last_message_at = created_at
 
     return msg
@@ -241,10 +256,17 @@ def seed_database(
 ) -> dict[str, int]:
     """Idempotently populate 5 demo users, avatars, contacts, chats, and messages."""
     active_settings = settings or get_settings()
-    shared_hash = hash_password(DEMO_PASSWORD)
+    cached_hash: str | None = None
+
+    def _get_shared_hash() -> str:
+        nonlocal cached_hash
+        if cached_hash is None:
+            cached_hash = hash_password(DEMO_PASSWORD)
+        return cached_hash
+
     users = {
         spec["username"]: _get_or_create_user(
-            db, active_settings, spec, shared_hash
+            db, active_settings, spec, _get_shared_hash
         )
         for spec in DEMO_USERS
     }
@@ -424,7 +446,20 @@ def main() -> None:
     db = SessionLocal()
     try:
         counts = seed_database(db)
+        logger.info(
+            "Seed complete: users=%d contacts=%d conversations=%d messages=%d",
+            counts["users"],
+            counts["contacts"],
+            counts["conversations"],
+            counts["messages"],
+        )
         print(f"Seed complete: {counts}")
+    except Exception as exc:
+        db.rollback()
+        logger.error("Demo database seed failed (%s).", type(exc).__name__)
+        raise RuntimeError(
+            "Demo database seed failed. Ensure database migrations are applied."
+        ) from None
     finally:
         db.close()
 

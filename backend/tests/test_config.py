@@ -18,6 +18,7 @@ def test_production_rejects_default_or_short_jwt_secret() -> None:
         AUTH_COOKIE_SAMESITE="none",
     )
     assert prod.APP_ENV == "production"
+    assert prod.SEED_DEMO_DATA is False
 
 
 def test_samesite_none_requires_secure_cookie() -> None:

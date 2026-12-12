@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     DATABASE_URL: str = f"sqlite:///{(BASE_DIR / 'data' / 'signal.db').as_posix()}"
     UPLOAD_DIR: str = str(BASE_DIR / "uploads")
     MAX_UPLOAD_BYTES: int = 10 * 1024 * 1024
+    SEED_DEMO_DATA: bool = False
 
     # CORS
     CORS_ORIGINS: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]

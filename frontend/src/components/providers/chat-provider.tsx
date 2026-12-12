@@ -429,6 +429,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             )
           );
         } catch (err) {
+          setMessagesByConv((prev) => ({
+            ...prev,
+            [conversationId]: (prev[conversationId] ?? []).filter(
+              (m) => m.client_msg_id !== clientMsgId
+            ),
+          }));
+          void refreshConversations();
           pushToast({
             title: "Message failed to send",
             body:
@@ -440,7 +447,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [pushToast, user]
+    [pushToast, refreshConversations, user]
   );
 
   const sendTyping = useCallback((conversationId: string, isTyping: boolean) => {
@@ -719,8 +726,21 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       }
 
       if (type === "error") {
+        const failedClientMsgId = data.client_msg_id as string | undefined;
+        if (failedClientMsgId) {
+          setMessagesByConv((prev) => {
+            const next: Record<string, Message[]> = {};
+            for (const [cid, list] of Object.entries(prev)) {
+              next[cid] = list.filter(
+                (m) => m.client_msg_id !== failedClientMsgId
+              );
+            }
+            return next;
+          });
+          void refreshConversations();
+        }
         pushToast({
-          title: "Sync Error",
+          title: "Message not delivered",
           body: String(data.detail ?? "WebSocket error"),
           variant: "error",
         });

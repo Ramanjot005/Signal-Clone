@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core.config import Settings
 from app.db.base import utc_now
+from app.models.contact import Contact
 from app.models.conversation import Conversation, ConversationMember
 from app.models.message import Attachment, Message, MessageReceipt, Reaction
 from app.schemas.message import (
@@ -44,6 +45,34 @@ def require_conversation_member(
             detail="You are not a member of this conversation.",
         )
     return conversation, member
+
+
+def _ensure_direct_messaging_not_blocked(
+    db: Session, user_a_id: str, user_b_id: str
+) -> None:
+    """Reject direct messages if either participant has blocked the other."""
+    blocked = db.scalar(
+        select(Contact.id).where(
+            and_(
+                Contact.is_blocked.is_(True),
+                or_(
+                    and_(
+                        Contact.owner_id == user_a_id,
+                        Contact.contact_user_id == user_b_id,
+                    ),
+                    and_(
+                        Contact.owner_id == user_b_id,
+                        Contact.contact_user_id == user_a_id,
+                    ),
+                ),
+            )
+        )
+    )
+    if blocked is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Direct messaging is unavailable between these users.",
+        )
 
 
 def _compute_message_status(
@@ -235,6 +264,9 @@ def send_message(
                 recipient_ids,
                 True,
             )
+
+    if conversation.type == "direct" and recipient_ids:
+        _ensure_direct_messaging_not_blocked(db, sender_id, recipient_ids[0])
 
     if payload.reply_to_id:
         parent = db.get(Message, payload.reply_to_id)
@@ -511,8 +543,6 @@ def get_conversation_member_ids(db: Session, conversation_id: str) -> list[str]:
 
 def get_peer_user_ids_for_presence(db: Session, user_id: str) -> list[str]:
     """Return unique user IDs who share at least one conversation or contact with user_id."""
-    from app.models.contact import Contact
-
     conv_ids = select(ConversationMember.conversation_id).where(
         ConversationMember.user_id == user_id
     )

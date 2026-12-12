@@ -158,3 +158,107 @@ def test_realtime_two_user_messaging_receipts_typing_and_multitab(
         "Live message from Alice",
         "Missed while offline",
     ]
+
+
+def test_websocket_rejects_direct_messages_when_contact_blocked(
+    client: TestClient,
+) -> None:
+    alice = _register_user(client, "alice_ws_blk", "Alice")
+    bob = _register_user(client, "bob_ws_blk", "Bob")
+
+    h_alice = {"Authorization": f"Bearer {alice['access_token']}"}
+    h_bob = {"Authorization": f"Bearer {bob['access_token']}"}
+
+    dm_id = client.post(
+        "/api/v1/conversations/direct",
+        json={"peer_user_id": bob["user"]["id"]},
+        headers=h_alice,
+    ).json()["id"]
+
+    grp_id = client.post(
+        "/api/v1/conversations/group",
+        json={"name": "WS Group", "member_ids": [bob["user"]["id"]]},
+        headers=h_alice,
+    ).json()["id"]
+
+    contact_id = client.post(
+        "/api/v1/contacts",
+        json={"contact_user_id": bob["user"]["id"]},
+        headers=h_alice,
+    ).json()["id"]
+    assert (
+        client.patch(
+            f"/api/v1/contacts/{contact_id}",
+            json={"is_blocked": True},
+            headers=h_alice,
+        ).status_code
+        == 200
+    )
+
+    t_alice = _get_ws_ticket(client, alice["access_token"])
+    t_bob = _get_ws_ticket(client, bob["access_token"])
+
+    with (
+        client.websocket_connect(f"/ws?ticket={t_alice}") as ws_a,
+        client.websocket_connect(f"/ws?ticket={t_bob}") as ws_b,
+    ):
+        assert ws_a.receive_json()["type"] == "connection.ready"
+        assert ws_b.receive_json()["type"] == "connection.ready"
+        assert ws_a.receive_json()["type"] == "presence.update"
+
+        # Bob's direct message via WS is rejected with HTTP_403 error event
+        ws_b.send_json(
+            {
+                "type": "message.send",
+                "data": {
+                    "conversation_id": dm_id,
+                    "client_msg_id": "ws-blk-bob",
+                    "content": "Blocked WS DM",
+                },
+            }
+        )
+        err_bob = ws_b.receive_json()
+        assert err_bob["type"] == "error"
+        assert err_bob["data"]["code"] == "HTTP_403"
+        assert err_bob["data"]["client_msg_id"] == "ws-blk-bob"
+
+        # Alice's direct message via WS is also rejected (mutual policy)
+        ws_a.send_json(
+            {
+                "type": "message.send",
+                "data": {
+                    "conversation_id": dm_id,
+                    "client_msg_id": "ws-blk-alice",
+                    "content": "Blocked WS DM from Alice",
+                },
+            }
+        )
+        err_alice = ws_a.receive_json()
+        assert err_alice["type"] == "error"
+        assert err_alice["data"]["code"] == "HTTP_403"
+        assert err_alice["data"]["client_msg_id"] == "ws-blk-alice"
+
+        # Group messaging via WS still succeeds while blocked
+        ws_b.send_json(
+            {
+                "type": "message.send",
+                "data": {
+                    "conversation_id": grp_id,
+                    "client_msg_id": "ws-grp-ok",
+                    "content": "Group WS still works",
+                },
+            }
+        )
+        ack_bob = ws_b.receive_json()
+        assert ack_bob["type"] == "message.ack"
+        new_alice = ws_a.receive_json()
+        assert new_alice["type"] == "message.new"
+        assert new_alice["data"]["message"]["content"] == "Group WS still works"
+
+    # Confirm no blocked direct messages were persisted
+    assert (
+        client.get(
+            f"/api/v1/conversations/{dm_id}/messages", headers=h_bob
+        ).json()["items"]
+        == []
+    )

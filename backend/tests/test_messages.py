@@ -172,3 +172,119 @@ def test_reactions_attachments_and_search_authorization(
     # Message search is scoped to user's conversations
     assert len(client.get("/api/v1/messages/search?q=diagram", headers=h_bob).json()) == 1
     assert len(client.get("/api/v1/messages/search?q=diagram", headers=h_eve).json()) == 0
+
+
+def test_blocked_contact_rejects_direct_messages_but_allows_groups(
+    client: TestClient,
+) -> None:
+    alice = _register_user(client, "alice_blk", "Alice")
+    bob = _register_user(client, "bob_blk", "Bob")
+
+    h_alice = {"Authorization": f"Bearer {alice['access_token']}"}
+    h_bob = {"Authorization": f"Bearer {bob['access_token']}"}
+
+    # Create direct chat and group chat before blocking
+    dm_id = client.post(
+        "/api/v1/conversations/direct",
+        json={"peer_user_id": bob["user"]["id"]},
+        headers=h_alice,
+    ).json()["id"]
+
+    grp_id = client.post(
+        "/api/v1/conversations/group",
+        json={"name": "Shared Group", "member_ids": [bob["user"]["id"]]},
+        headers=h_alice,
+    ).json()["id"]
+
+    # Unblocked direct messaging works
+    ok_before = client.post(
+        f"/api/v1/conversations/{dm_id}/messages",
+        json={"content": "Before block"},
+        headers=h_bob,
+    )
+    assert ok_before.status_code == 201
+
+    # Alice adds Bob as a contact and blocks him
+    contact_id = client.post(
+        "/api/v1/contacts",
+        json={"contact_user_id": bob["user"]["id"]},
+        headers=h_alice,
+    ).json()["id"]
+
+    blk_res = client.patch(
+        f"/api/v1/contacts/{contact_id}",
+        json={"is_blocked": True},
+        headers=h_alice,
+    )
+    assert blk_res.status_code == 200
+    assert blk_res.json()["is_blocked"] is True
+
+    # Bob cannot send a direct message to Alice (neutral 403, no private leak)
+    bob_dm_blocked = client.post(
+        f"/api/v1/conversations/{dm_id}/messages",
+        json={"content": "Should be rejected"},
+        headers=h_bob,
+    )
+    assert bob_dm_blocked.status_code == 403
+    assert (
+        bob_dm_blocked.json()["detail"]
+        == "Direct messaging is unavailable between these users."
+    )
+
+    # Mutual block policy: Alice also cannot send direct messages while Bob is blocked
+    alice_dm_blocked = client.post(
+        f"/api/v1/conversations/{dm_id}/messages",
+        json={"content": "Alice should also be blocked"},
+        headers=h_alice,
+    )
+    assert alice_dm_blocked.status_code == 403
+    assert (
+        alice_dm_blocked.json()["detail"]
+        == "Direct messaging is unavailable between these users."
+    )
+
+    # Existing message history remains readable and no blocked messages were stored
+    dm_hist = client.get(
+        f"/api/v1/conversations/{dm_id}/messages", headers=h_alice
+    ).json()["items"]
+    assert [m["content"] for m in dm_hist] == ["Before block"]
+
+    # Shared group messaging remains unaffected while blocked
+    bob_grp_msg = client.post(
+        f"/api/v1/conversations/{grp_id}/messages",
+        json={"content": "Group still works for Bob"},
+        headers=h_bob,
+    )
+    assert bob_grp_msg.status_code == 201
+
+    alice_grp_msg = client.post(
+        f"/api/v1/conversations/{grp_id}/messages",
+        json={"content": "Group still works for Alice"},
+        headers=h_alice,
+    )
+    assert alice_grp_msg.status_code == 201
+
+    # Unblocking restores direct messaging for both users
+    unblk_res = client.patch(
+        f"/api/v1/contacts/{contact_id}",
+        json={"is_blocked": False},
+        headers=h_alice,
+    )
+    assert unblk_res.status_code == 200
+
+    assert (
+        client.post(
+            f"/api/v1/conversations/{dm_id}/messages",
+            json={"content": "After unblock from Bob"},
+            headers=h_bob,
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            f"/api/v1/conversations/{dm_id}/messages",
+            json={"content": "After unblock from Alice"},
+            headers=h_alice,
+        ).status_code
+        == 201
+    )

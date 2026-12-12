@@ -39,6 +39,50 @@ function SignalWorkspace({
   const [addContactOpen, setAddContactOpen] = useState(false);
   const [infoDrawerOpen, setInfoDrawerOpen] = useState(false);
 
+  useEffect(() => {
+    function handleGlobalKeyDown(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setActiveSection("chats");
+        window.requestAnimationFrame(() => {
+          const searchInput = document.getElementById(
+            "sidebar-chat-search"
+          ) as HTMLInputElement | null;
+          searchInput?.focus();
+          searchInput?.select();
+        });
+        return;
+      }
+
+      if (e.key === "Escape") {
+        if (
+          e.target instanceof HTMLElement &&
+          (e.target.getAttribute("aria-label") === "Edit message text" ||
+            e.target.id === "sidebar-chat-search")
+        ) {
+          return;
+        }
+        if (document.querySelector('[aria-label^="Preview "]')) {
+          return;
+        }
+        if (settingsOpen) {
+          setSettingsOpen(false);
+        } else if (addContactOpen) {
+          setAddContactOpen(false);
+        } else if (newGroupOpen) {
+          setNewGroupOpen(false);
+        } else if (newChatOpen) {
+          setNewChatOpen(false);
+        } else if (infoDrawerOpen) {
+          setInfoDrawerOpen(false);
+        }
+      }
+    }
+
+    window.addEventListener("keydown", handleGlobalKeyDown);
+    return () => window.removeEventListener("keydown", handleGlobalKeyDown);
+  }, [settingsOpen, addContactOpen, newGroupOpen, newChatOpen, infoDrawerOpen]);
+
   const unreadTotal = conversations.reduce(
     (sum, c) => sum + c.unread_count,
     0

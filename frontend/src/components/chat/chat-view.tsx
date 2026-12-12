@@ -2,30 +2,27 @@
 
 import {
   Fragment,
+  useCallback,
   useEffect,
   useRef,
   useState,
-  type ChangeEvent,
-  type KeyboardEvent,
 } from "react";
 import {
   ArrowLeft,
   ChevronDown,
-  FileText,
   Loader2,
   MessageSquarePlus,
   PanelRight,
-  Paperclip,
   Phone,
   Search,
-  SendHorizontal,
-  Smile,
+  Timer,
   Video,
   WifiOff,
   X,
 } from "lucide-react";
 
 import { MessageBubble } from "@/components/chat/message-bubble";
+import { MessageComposer } from "@/components/chat/message-composer";
 import { SignalLogo } from "@/components/common/signal-logo";
 import { UserAvatar } from "@/components/common/user-avatar";
 import { AttachmentPreviewModal } from "@/components/modals/attachment-preview-modal";
@@ -33,31 +30,15 @@ import { useAuth } from "@/components/providers/auth-provider";
 import { useChat } from "@/components/providers/chat-provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ApiError, attachmentsApi, resolveMediaUrl } from "@/lib/api";
 import {
   formatDateDivider,
-  formatFileSize,
+  formatDisappearingTimer,
   formatLastSeenLabel,
   getConversationAvatar,
   getConversationTitle,
   getPeerUser,
 } from "@/lib/conversation-helpers";
 import type { Attachment, Message } from "@/types";
-
-const COMPOSER_EMOJIS = [
-  "😀",
-  "😂",
-  "😊",
-  "😍",
-  "❤️",
-  "👍",
-  "🙏",
-  "🎉",
-  "🔥",
-  "👀",
-  "👏",
-  "🤔",
-];
 
 interface ChatViewProps {
   infoDrawerOpen: boolean;
@@ -82,14 +63,12 @@ export function ChatView({
     sendMessage,
     sendTyping,
     toggleReaction,
+    editMessage,
+    deleteMessage,
     pushToast,
   } = useChat();
 
-  const [draft, setDraft] = useState("");
   const [replyTo, setReplyTo] = useState<Message | null>(null);
-  const [stagedAttachments, setStagedAttachments] = useState<Attachment[]>([]);
-  const [uploading, setUploading] = useState(false);
-  const [emojiOpen, setEmojiOpen] = useState(false);
   const [chatSearchOpen, setChatSearchOpen] = useState(false);
   const [chatSearchQuery, setChatSearchQuery] = useState("");
   const [previewAttachment, setPreviewAttachment] =
@@ -99,8 +78,6 @@ export function ChatView({
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
-  const typingTimeoutRef = useRef<number | null>(null);
-  const isTypingRef = useRef(false);
 
   const currentUserId = user?.id ?? "";
   const convId = activeConversation?.id ?? null;
@@ -112,17 +89,23 @@ export function ChatView({
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [convId, messages.length, typingUsers.length]);
 
-  useEffect(() => {
-    return () => {
-      if (typingTimeoutRef.current) {
-        window.clearTimeout(typingTimeoutRef.current);
-      }
-      if (isTypingRef.current && convId) {
-        isTypingRef.current = false;
-        sendTyping(convId, false);
-      }
-    };
-  }, [convId, sendTyping]);
+  const handleToggleReaction = useCallback(
+    (id: string, emoji: string) => {
+      void toggleReaction(id, emoji);
+    },
+    [toggleReaction]
+  );
+
+  const handleClearReply = useCallback(() => {
+    setReplyTo(null);
+  }, []);
+
+  const handleComposerError = useCallback(
+    (title: string, body: string) => {
+      pushToast({ title, body, variant: "error" });
+    },
+    [pushToast]
+  );
 
   function handleScroll() {
     const el = scrollContainerRef.current;
@@ -136,21 +119,24 @@ export function ChatView({
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }
 
-  function handleJumpToMessage(targetId: string) {
-    const el = document.getElementById(`msg-${targetId}`);
-    if (!el) {
-      pushToast({
-        title: "Original message not loaded",
-        body: "Load older messages to view the quoted message.",
-      });
-      return;
-    }
-    el.scrollIntoView({ behavior: "smooth", block: "center" });
-    setHighlightedId(targetId);
-    window.setTimeout(() => {
-      setHighlightedId((prev) => (prev === targetId ? null : prev));
-    }, 1800);
-  }
+  const handleJumpToMessage = useCallback(
+    (targetId: string) => {
+      const el = document.getElementById(`msg-${targetId}`);
+      if (!el) {
+        pushToast({
+          title: "Original message not loaded",
+          body: "Load older messages to view the quoted message.",
+        });
+        return;
+      }
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      setHighlightedId(targetId);
+      window.setTimeout(() => {
+        setHighlightedId((prev) => (prev === targetId ? null : prev));
+      }, 1800);
+    },
+    [pushToast]
+  );
 
   if (!activeConversation) {
     return (
@@ -215,89 +201,10 @@ export function ChatView({
       )
     : messages;
 
-  async function handleFileSelect(e: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files ?? []);
-    e.target.value = "";
-    if (files.length === 0) return;
-
-    setUploading(true);
-    try {
-      const uploaded = await Promise.all(
-        files.map((file) => attachmentsApi.upload(file))
-      );
-      setStagedAttachments((prev) => [...prev, ...uploaded]);
-    } catch (err) {
-      pushToast({
-        title: "Upload failed",
-        body:
-          err instanceof ApiError
-            ? err.message
-            : "Could not upload attachment.",
-        variant: "error",
-      });
-    } finally {
-      setUploading(false);
-    }
-  }
-
-  function handleDraftChange(value: string) {
-    setDraft(value);
-    if (!convId) return;
-
-    if (value.trim().length > 0) {
-      if (!isTypingRef.current) {
-        isTypingRef.current = true;
-        sendTyping(convId, true);
-      }
-      if (typingTimeoutRef.current) {
-        window.clearTimeout(typingTimeoutRef.current);
-      }
-      typingTimeoutRef.current = window.setTimeout(() => {
-        isTypingRef.current = false;
-        sendTyping(convId, false);
-      }, 2500);
-    } else if (isTypingRef.current) {
-      isTypingRef.current = false;
-      sendTyping(convId, false);
-    }
-  }
-
-  async function handleSend() {
-    if (!convId || uploading) return;
-    const text = draft.trim();
-    if (!text && stagedAttachments.length === 0) return;
-
-    const currentAttachments = stagedAttachments;
-    const currentReply = replyTo;
-
-    setDraft("");
-    setStagedAttachments([]);
-    setReplyTo(null);
-    setEmojiOpen(false);
-
-    if (isTypingRef.current) {
-      isTypingRef.current = false;
-      sendTyping(convId, false);
-    }
-
-    await sendMessage(convId, {
-      content: text,
-      attachments: currentAttachments,
-      replyTo: currentReply,
-    });
-  }
-
-  function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      void handleSend();
-    }
-  }
-
   function notifyCallPlaceholder(kind: "Voice" | "Video") {
     pushToast({
-      title: `${kind} calling unavailable`,
-      body: `${kind} calls are a UI placeholder in this web demo.`,
+      title: `${kind} calling — Coming Soon`,
+      body: `${kind} calls are not implemented yet in this Signal web clone.`,
     });
   }
 
@@ -345,12 +252,29 @@ export function ChatView({
         </div>
 
         <div className="flex items-center gap-1">
+          {activeConversation.disappearing_timer_seconds ? (
+            <button
+              type="button"
+              onClick={onOpenInfoDrawer}
+              title={`Disappearing messages: ${formatDisappearingTimer(activeConversation.disappearing_timer_seconds)}`}
+              className="mr-1 inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <Timer className="size-3 text-[var(--signal-blue)]" />
+              <span>
+                {formatDisappearingTimer(
+                  activeConversation.disappearing_timer_seconds,
+                  true
+                )}
+              </span>
+            </button>
+          ) : null}
+
           <Button
             type="button"
             variant="ghost"
             size="icon-sm"
-            aria-label="Video call (unavailable placeholder)"
-            title="Video calling unavailable in this web clone"
+            aria-label="Video call (Coming Soon)"
+            title="Video calls — Coming Soon"
             onClick={() => notifyCallPlaceholder("Video")}
             className="rounded-lg text-muted-foreground/75 hover:text-foreground"
           >
@@ -361,8 +285,8 @@ export function ChatView({
             type="button"
             variant="ghost"
             size="icon-sm"
-            aria-label="Voice call (unavailable placeholder)"
-            title="Voice calling unavailable in this web clone"
+            aria-label="Voice call (Coming Soon)"
+            title="Voice calls — Coming Soon"
             onClick={() => notifyCallPlaceholder("Voice")}
             className="rounded-lg text-muted-foreground/75 hover:text-foreground"
           >
@@ -425,6 +349,13 @@ export function ChatView({
           <Input
             placeholder="Search loaded messages..."
             value={chatSearchQuery}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                setChatSearchOpen(false);
+                setChatSearchQuery("");
+              }
+            }}
             onChange={(e) => setChatSearchQuery(e.target.value)}
             className="h-8 border-0 bg-transparent px-1 text-xs focus-visible:ring-0"
             autoFocus
@@ -523,9 +454,9 @@ export function ChatView({
                   isHighlighted={highlightedId === msg.id}
                   currentUserId={currentUserId}
                   onReply={setReplyTo}
-                  onToggleReaction={(id, emoji) =>
-                    void toggleReaction(id, emoji)
-                  }
+                  onToggleReaction={handleToggleReaction}
+                  onEdit={editMessage}
+                  onDelete={deleteMessage}
                   onPreviewAttachment={setPreviewAttachment}
                   onJumpToMessage={handleJumpToMessage}
                 />
@@ -560,153 +491,14 @@ export function ChatView({
       ) : null}
 
       {/* Message Composer */}
-      <footer className="border-t border-border bg-card/80 px-4 py-3">
-        {replyTo ? (
-          <div className="mb-2 flex items-center justify-between rounded-xl border-l-[3px] border-[var(--signal-blue)] bg-muted/60 px-3 py-1.5 text-xs">
-            <div className="min-w-0">
-              <p className="font-semibold text-[var(--signal-blue)]">
-                Replying to {replyTo.sender_name}
-              </p>
-              <p className="truncate text-muted-foreground">
-                {replyTo.content || "Attachment"}
-              </p>
-            </div>
-            <button
-              type="button"
-              aria-label="Cancel reply"
-              onClick={() => setReplyTo(null)}
-              className="rounded-md p-1 text-muted-foreground hover:text-foreground"
-            >
-              <X className="size-3.5" />
-            </button>
-          </div>
-        ) : null}
-
-        {stagedAttachments.length > 0 || uploading ? (
-          <div className="mb-2 flex flex-wrap items-center gap-2">
-            {stagedAttachments.map((att) => {
-              const isImage = att.mime_type.startsWith("image/");
-              const url = resolveMediaUrl(att.url);
-              return (
-                <div
-                  key={att.id}
-                  className="flex items-center gap-2 rounded-xl border border-border bg-muted/70 px-2.5 py-1.5 text-xs"
-                >
-                  {isImage && url ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={url}
-                      alt={att.file_name}
-                      className="size-7 rounded-md object-cover"
-                    />
-                  ) : (
-                    <FileText className="size-4 text-muted-foreground" />
-                  )}
-                  <div className="min-w-0">
-                    <p className="max-w-36 truncate font-medium">
-                      {att.file_name}
-                    </p>
-                    <p className="text-[10px] text-muted-foreground">
-                      {formatFileSize(att.file_size)}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${att.file_name}`}
-                    onClick={() =>
-                      setStagedAttachments((prev) =>
-                        prev.filter((a) => a.id !== att.id)
-                      )
-                    }
-                    className="rounded-full p-0.5 text-muted-foreground hover:text-destructive"
-                  >
-                    <X className="size-3.5" />
-                  </button>
-                </div>
-              );
-            })}
-            {uploading ? (
-              <div className="flex items-center gap-1.5 rounded-xl border border-border bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground">
-                <Loader2 className="size-3.5 animate-spin" />
-                <span>Uploading...</span>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-
-        <div className="relative flex items-end gap-2">
-          <label
-            title="Attach image or file"
-            className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          >
-            {uploading ? (
-              <Loader2 className="size-5 animate-spin" />
-            ) : (
-              <Paperclip className="size-5" />
-            )}
-            <input
-              type="file"
-              multiple
-              disabled={uploading}
-              className="sr-only"
-              onChange={handleFileSelect}
-            />
-          </label>
-
-          <div className="relative flex-1">
-            {emojiOpen ? (
-              <div className="absolute bottom-12 left-0 z-20 grid grid-cols-6 gap-1 rounded-2xl border border-border bg-card p-2 shadow-lg">
-                {COMPOSER_EMOJIS.map((emoji) => (
-                  <button
-                    key={emoji}
-                    type="button"
-                    onClick={() => {
-                      setDraft((prev) => prev + emoji);
-                      setEmojiOpen(false);
-                    }}
-                    className="rounded-lg p-1.5 text-lg leading-none hover:bg-muted"
-                  >
-                    {emoji}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-
-            <div className="flex items-end rounded-2xl border border-border bg-background px-3 py-1.5 focus-within:border-[var(--signal-blue)] focus-within:ring-2 focus-within:ring-[var(--signal-blue)]/20">
-              <button
-                type="button"
-                aria-label="Insert emoji"
-                onClick={() => setEmojiOpen((o) => !o)}
-                className="mr-2 mb-1 text-muted-foreground hover:text-foreground"
-              >
-                <Smile className="size-5" />
-              </button>
-
-              <textarea
-                rows={1}
-                placeholder="Signal message"
-                value={draft}
-                onChange={(e) => handleDraftChange(e.target.value)}
-                onKeyDown={handleKeyDown}
-                className="max-h-32 min-h-7 flex-1 resize-none bg-transparent py-1 text-sm outline-none placeholder:text-muted-foreground"
-              />
-            </div>
-          </div>
-
-          <Button
-            type="button"
-            size="icon"
-            aria-label="Send message"
-            disabled={
-              uploading || (!draft.trim() && stagedAttachments.length === 0)
-            }
-            onClick={() => void handleSend()}
-            className="size-10 shrink-0 rounded-full bg-[var(--signal-blue)] text-white hover:bg-[var(--signal-blue-hover)] disabled:opacity-40"
-          >
-            <SendHorizontal className="size-4" />
-          </Button>
-        </div>
-      </footer>
+      <MessageComposer
+        conversationId={activeConversation.id}
+        replyTo={replyTo}
+        onClearReply={handleClearReply}
+        onSendMessage={sendMessage}
+        onSendTyping={sendTyping}
+        onError={handleComposerError}
+      />
 
       <AttachmentPreviewModal
         attachment={previewAttachment}

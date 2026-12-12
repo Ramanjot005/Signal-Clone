@@ -104,10 +104,32 @@ All seeded demo accounts share the local password: **`SignalDemo123!`**
 ## Key Features Implemented
 
 - **Authentication & Security:** Username or phone registration with 6-digit mock OTP verification (expiry + 5-attempt lockout), Argon2 password hashing, `HttpOnly` cookie sessions, profile & avatar upload, and single-use 30-second WebSocket tickets (`POST /api/v1/auth/ws-ticket`) so JWTs never appear in WebSocket URLs.
-- **Contacts & Presence:** Search registered users, add/remove contacts, custom nicknames, block/unblock contacts, real-time online/last-seen indicators.
+- **Contacts & Presence:** Search registered users, add/remove contacts, custom nicknames, mutual direct-message enforcement when a contact is blocked (`Contact.is_blocked` blocks 1:1 DMs while preserving group chats), and real-time online/last-seen indicators.
 - **1:1 & Group Messaging:** Unique canonical 1:1 conversations (`direct_key`), group creation, group avatar/name/description editing, admin role promotion/demotion, add/remove/leave membership controls, `client_msg_id` idempotency, cursor-paginated history, replies, emoji reactions, validated file/image attachments, and message search.
+- **Disappearing Messages, Edit & Delete:** Configurable per-conversation disappearing messages timer (`disappearing_timer_seconds`, backend-enforced `expires_at` filtering in history, previews, unread counts, search, and downloads), sender-only inline message editing (`edited_at`), and safe soft deletion (`is_deleted`) synced in real time via `message.updated`.
 - **Real-Time Sync & Receipts:** Multi-tab WebSocket fan-out, optimistic `sending → sent → delivered → read` status indicators, typing indicators, unread badges, toast notifications, and automatic missed-message sync on reconnect.
-- **Signal Desktop UI:** Left navigation rail, conversation/contact sidebar, light theme default + dark mode toggle, responsive mobile layout, and group info drawer.
+- **Signal Desktop UI & Keyboard Shortcuts:** Left navigation rail, conversation/contact sidebar, light theme default + dark mode toggle, responsive mobile/tablet/desktop layout, group/contact info drawer, explicit **Coming Soon** notices on Voice/Video call placeholders, plus `Ctrl+K` / `Cmd+K` search focus, `Escape` to close modals/drawers, and `Enter` / `Shift+Enter` composer shortcuts.
+
+---
+
+## Local SQLite Database, Uploads & Safe Migrations
+
+- **Active SQLite Database:** `backend/data/signal.db` (`C:\Signal-Clone\backend\data\signal.db` when running from `C:\Signal-Clone`) configured in SQLite WAL mode with `PRAGMA foreign_keys=ON`.
+- **Active Uploads & Avatars:** `backend/uploads/` (`C:\Signal-Clone\backend\uploads\attachments` and `C:\Signal-Clone\backend\uploads\avatars`).
+- **Safe Backup & Migration Procedure:** Before applying Alembic upgrades against an existing SQLite database, flush WAL frames using SQLite's online `.backup()` API to an external path and run `alembic upgrade head`:
+
+```powershell
+cd C:\Signal-Clone\backend
+.\.venv\Scripts\python.exe -c "import sqlite3; src = sqlite3.connect(r'data\signal.db'); dst = sqlite3.connect(r'..\signal_backup.db'); src.backup(dst); dst.close(); src.close()"
+.\.venv\Scripts\python.exe -m alembic upgrade head
+```
+
+> Keep backups outside the repository root before committing so `.db` files are never tracked in Git.
+
+### Performance & Resource Optimizations
+
+- Batched unread counts (`GROUP BY conversation_id`) and latest non-expired message lookup (`ROW_NUMBER()` window query) in `list_conversations()` to eliminate N+1 SQL queries.
+- Isolated `MessageComposer` input state, `React.memo(MessageBubble)`, `useMemo` in `ChatProvider`, and single-timeout client pruning for disappearing messages (zero background polling).
 
 ---
 
@@ -139,6 +161,7 @@ Production Dockerfiles ([backend/Dockerfile](backend/Dockerfile), [frontend/Dock
 ## Known Limitations & Production Considerations
 
 - **No Production E2EE:** Messages are stored as plaintext in SQLite on the server; Signal's cryptographic key exchange and Double Ratchet protocol are intentionally out of scope.
+- **Voice & Video Calls:** Header call buttons are UI placeholders explicitly labeled **Coming Soon**; WebRTC media signaling is not implemented.
 - **Mock OTP:** Registration OTPs are generated locally and returned in the API response (`mock_otp`) when `APP_ENV != "production"` instead of dispatching real SMS messages.
 - **Single-Instance Scaling:** SQLite + local disk `uploads/` + in-memory `ConnectionManager` require persistent disk storage and a single Uvicorn worker (`--workers 1`). Horizontal scaling would require PostgreSQL, shared object storage, and Redis Pub/Sub.
 - **Production Environment:** Set a strong `JWT_SECRET_KEY`, `APP_ENV=production`, `AUTH_COOKIE_SECURE=true`, HTTPS/WSS (`https://` and `wss://` in `NEXT_PUBLIC_API_URL` / `NEXT_PUBLIC_WS_URL`), and configure reverse proxy `Upgrade`/`Connection` WebSocket headers with extended read timeouts.

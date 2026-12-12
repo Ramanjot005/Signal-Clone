@@ -38,5 +38,12 @@ def test_alembic_upgrade_creates_all_tables(tmp_path: Path) -> None:
         inspector = inspect(engine)
         tables = set(inspector.get_table_names())
         assert EXPECTED_TABLES.issubset(tables)
+
+        conv_cols = {c["name"] for c in inspector.get_columns("conversations")}
+        msg_cols = {c["name"] for c in inspector.get_columns("messages")}
+        msg_indexes = {idx["name"] for idx in inspector.get_indexes("messages")}
+        assert "disappearing_timer_seconds" in conv_cols
+        assert "expires_at" in msg_cols
+        assert "ix_messages_expires_at" in msg_indexes
     finally:
         engine.dispose()

@@ -88,3 +88,25 @@ export function formatFileSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+export function formatDisappearingTimer(
+  seconds: number | null | undefined,
+  short = false
+): string {
+  if (!seconds || seconds <= 0) return "Off";
+  if (seconds < 60) return short ? `${seconds}s` : `${seconds} seconds`;
+  if (seconds < 3600) {
+    const mins = Math.round(seconds / 60);
+    return short ? `${mins}m` : mins === 1 ? "1 minute" : `${mins} minutes`;
+  }
+  if (seconds < 86400) {
+    const hrs = Math.round(seconds / 3600);
+    return short ? `${hrs}h` : hrs === 1 ? "1 hour" : `${hrs} hours`;
+  }
+  if (seconds < 604800) {
+    const days = Math.round(seconds / 86400);
+    return short ? `${days}d` : days === 1 ? "1 day" : `${days} days`;
+  }
+  const weeks = Math.round(seconds / 604800);
+  return short ? `${weeks}w` : weeks === 1 ? "1 week" : `${weeks} weeks`;
+}

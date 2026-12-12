@@ -72,6 +72,12 @@ interface ChatContextValue {
   ) => Promise<void>;
   sendTyping: (conversationId: string, isTyping: boolean) => void;
   toggleReaction: (messageId: string, emoji: string) => Promise<void>;
+  editMessage: (messageId: string, content: string) => Promise<void>;
+  deleteMessage: (messageId: string) => Promise<void>;
+  setDisappearingTimer: (
+    conversationId: string,
+    timerSeconds: number | null
+  ) => Promise<void>;
 }
 
 const ChatContext = createContext<ChatContextValue | null>(null);
@@ -131,6 +137,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const wsRef = useRef<SignalWebSocketClient | null>(null);
   const activeConvRef = useRef<string | null>(null);
   const conversationsRef = useRef<Conversation[]>([]);
+  const messagesByConvRef = useRef<Record<string, Message[]>>({});
+  const paginationByConvRef = useRef<Record<string, PaginationState>>({});
   const hasConnectedOnceRef = useRef(false);
   const typingTimersRef = useRef<Record<string, number>>({});
 
@@ -141,6 +149,14 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     conversationsRef.current = conversations;
   }, [conversations]);
+
+  useEffect(() => {
+    messagesByConvRef.current = messagesByConv;
+  }, [messagesByConv]);
+
+  useEffect(() => {
+    paginationByConvRef.current = paginationByConv;
+  }, [paginationByConv]);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -230,7 +246,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       setActiveConversationId(conversationId);
       if (!conversationId) return;
 
-      const existing = messagesByConv[conversationId];
+      const existing = messagesByConvRef.current[conversationId];
       if (!existing) {
         await loadMessagesForConversation(conversationId, true);
         return;
@@ -252,45 +268,42 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         )
       );
     },
-    [loadMessagesForConversation, messagesByConv]
+    [loadMessagesForConversation]
   );
 
-  const loadOlderMessages = useCallback(
-    async (conversationId: string) => {
-      const pag = paginationByConv[conversationId];
-      if (!pag || !pag.hasMore || pag.loading || !pag.nextCursor) return;
+  const loadOlderMessages = useCallback(async (conversationId: string) => {
+    const pag = paginationByConvRef.current[conversationId];
+    if (!pag || !pag.hasMore || pag.loading || !pag.nextCursor) return;
 
+    setPaginationByConv((prev) => ({
+      ...prev,
+      [conversationId]: { ...pag, loading: true },
+    }));
+    try {
+      const page = await messagesApi.list(
+        conversationId,
+        pag.nextCursor,
+        50
+      );
+      setMessagesByConv((prev) => ({
+        ...prev,
+        [conversationId]: [...page.items, ...(prev[conversationId] ?? [])],
+      }));
       setPaginationByConv((prev) => ({
         ...prev,
-        [conversationId]: { ...pag, loading: true },
+        [conversationId]: {
+          nextCursor: page.next_cursor,
+          hasMore: page.has_more,
+          loading: false,
+        },
       }));
-      try {
-        const page = await messagesApi.list(
-          conversationId,
-          pag.nextCursor,
-          50
-        );
-        setMessagesByConv((prev) => ({
-          ...prev,
-          [conversationId]: [...page.items, ...(prev[conversationId] ?? [])],
-        }));
-        setPaginationByConv((prev) => ({
-          ...prev,
-          [conversationId]: {
-            nextCursor: page.next_cursor,
-            hasMore: page.has_more,
-            loading: false,
-          },
-        }));
-      } catch {
-        setPaginationByConv((prev) => ({
-          ...prev,
-          [conversationId]: { ...pag, loading: false },
-        }));
-      }
-    },
-    [paginationByConv]
-  );
+    } catch {
+      setPaginationByConv((prev) => ({
+        ...prev,
+        [conversationId]: { ...pag, loading: false },
+      }));
+    }
+  }, []);
 
   const upsertConversation = useCallback((conv: Conversation) => {
     setConversations((prev) => {
@@ -489,6 +502,97 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       }
     },
     [pushToast]
+  );
+
+  const applyUpdatedMessage = useCallback((updated: Message) => {
+    setMessagesByConv((prev) => {
+      const existing = prev[updated.conversation_id];
+      if (!existing) return prev;
+      return {
+        ...prev,
+        [updated.conversation_id]: mergeMessage(existing, updated),
+      };
+    });
+    setConversations((prev) =>
+      prev.map((c) =>
+        c.id === updated.conversation_id && c.last_message?.id === updated.id
+          ? { ...c, last_message: updated }
+          : c
+      )
+    );
+  }, []);
+
+  const editMessage = useCallback(
+    async (messageId: string, content: string) => {
+      const cleaned = content.trim();
+      if (!cleaned) return;
+      const sentOverWs = wsRef.current?.send("message.edit", {
+        message_id: messageId,
+        content: cleaned,
+      });
+      if (!sentOverWs) {
+        try {
+          const updated = await messagesApi.edit(messageId, cleaned);
+          applyUpdatedMessage(updated);
+        } catch (err) {
+          pushToast({
+            title: "Edit failed",
+            body:
+              err instanceof ApiError
+                ? err.message
+                : "Could not edit message.",
+            variant: "error",
+          });
+        }
+      }
+    },
+    [applyUpdatedMessage, pushToast]
+  );
+
+  const deleteMessage = useCallback(
+    async (messageId: string) => {
+      const sentOverWs = wsRef.current?.send("message.delete", {
+        message_id: messageId,
+      });
+      if (!sentOverWs) {
+        try {
+          const updated = await messagesApi.remove(messageId);
+          applyUpdatedMessage(updated);
+        } catch (err) {
+          pushToast({
+            title: "Delete failed",
+            body:
+              err instanceof ApiError
+                ? err.message
+                : "Could not delete message.",
+            variant: "error",
+          });
+        }
+      }
+    },
+    [applyUpdatedMessage, pushToast]
+  );
+
+  const setDisappearingTimer = useCallback(
+    async (conversationId: string, timerSeconds: number | null) => {
+      try {
+        const updated = await conversationsApi.setDisappearingTimer(
+          conversationId,
+          timerSeconds
+        );
+        upsertConversation(updated);
+      } catch (err) {
+        pushToast({
+          title: "Timer update failed",
+          body:
+            err instanceof ApiError
+              ? err.message
+              : "Could not update disappearing messages timer.",
+          variant: "error",
+        });
+      }
+    },
+    [pushToast, upsertConversation]
   );
 
   // Handle incoming WS events
@@ -711,6 +815,14 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         return;
       }
 
+      if (type === "message.updated") {
+        const msg = data.message as Message | undefined;
+        if (msg) {
+          applyUpdatedMessage(msg);
+        }
+        return;
+      }
+
       if (type === "conversation.updated") {
         const conv = data.conversation as Conversation | undefined;
         if (conv) {
@@ -747,6 +859,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       }
     },
     [
+      applyUpdatedMessage,
       currentUserId,
       loadMessagesForConversation,
       pushToast,
@@ -791,37 +904,131 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     };
   }, [handleWsEvent]);
 
+  // Single-timer pruning for disappearing messages (avoids background polling)
+  useEffect(() => {
+    const pruneAndSchedule = () => {
+      const now = Date.now();
+      let earliestNextMs = Infinity;
+      let shouldPruneMessages = false;
+      let shouldRefreshConversations = false;
+
+      for (const msgs of Object.values(messagesByConv)) {
+        for (const m of msgs) {
+          if (!m.expires_at) continue;
+          const expMs = new Date(m.expires_at).getTime();
+          if (expMs <= now) {
+            shouldPruneMessages = true;
+          } else if (expMs < earliestNextMs) {
+            earliestNextMs = expMs;
+          }
+        }
+      }
+
+      for (const conv of conversations) {
+        const expStr = conv.last_message?.expires_at;
+        if (!expStr) continue;
+        const expMs = new Date(expStr).getTime();
+        if (expMs <= now) {
+          shouldRefreshConversations = true;
+        } else if (expMs < earliestNextMs) {
+          earliestNextMs = expMs;
+        }
+      }
+
+      if (shouldPruneMessages) {
+        setMessagesByConv((prev) => {
+          let changed = false;
+          const next: Record<string, Message[]> = {};
+          for (const [cid, list] of Object.entries(prev)) {
+            const filtered = list.filter(
+              (m) => !m.expires_at || new Date(m.expires_at).getTime() > now
+            );
+            if (filtered.length !== list.length) changed = true;
+            next[cid] = filtered;
+          }
+          return changed ? next : prev;
+        });
+      }
+
+      if (shouldRefreshConversations) {
+        void refreshConversations();
+      }
+
+      return earliestNextMs;
+    };
+
+    const earliest = pruneAndSchedule();
+    if (!Number.isFinite(earliest)) return;
+
+    const delay = Math.min(Math.max(100, earliest - Date.now() + 75), 2147483647);
+    const timer = window.setTimeout(() => {
+      pruneAndSchedule();
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [conversations, messagesByConv, refreshConversations]);
+
   const activeConversation = useMemo(
     () => conversations.find((c) => c.id === activeConversationId) ?? null,
     [conversations, activeConversationId]
   );
 
+  const contextValue = useMemo<ChatContextValue>(
+    () => ({
+      conversations,
+      loadingConversations,
+      activeConversationId,
+      activeConversation,
+      messagesByConv,
+      paginationByConv,
+      typingByConv,
+      wsStatus,
+      toasts,
+      dismissToast,
+      pushToast,
+      selectConversation,
+      loadOlderMessages,
+      refreshConversations,
+      openDirectChat,
+      createGroupChat,
+      upsertConversation,
+      removeConversationLocal,
+      sendMessage,
+      sendTyping,
+      toggleReaction,
+      editMessage,
+      deleteMessage,
+      setDisappearingTimer,
+    }),
+    [
+      conversations,
+      loadingConversations,
+      activeConversationId,
+      activeConversation,
+      messagesByConv,
+      paginationByConv,
+      typingByConv,
+      wsStatus,
+      toasts,
+      dismissToast,
+      pushToast,
+      selectConversation,
+      loadOlderMessages,
+      refreshConversations,
+      openDirectChat,
+      createGroupChat,
+      upsertConversation,
+      removeConversationLocal,
+      sendMessage,
+      sendTyping,
+      toggleReaction,
+      editMessage,
+      deleteMessage,
+      setDisappearingTimer,
+    ]
+  );
+
   return (
-    <ChatContext.Provider
-      value={{
-        conversations,
-        loadingConversations,
-        activeConversationId,
-        activeConversation,
-        messagesByConv,
-        paginationByConv,
-        typingByConv,
-        wsStatus,
-        toasts,
-        dismissToast,
-        pushToast,
-        selectConversation,
-        loadOlderMessages,
-        refreshConversations,
-        openDirectChat,
-        createGroupChat,
-        upsertConversation,
-        removeConversationLocal,
-        sendMessage,
-        sendTyping,
-        toggleReaction,
-      }}
-    >
+    <ChatContext.Provider value={contextValue}>
       {children}
     </ChatContext.Provider>
   );

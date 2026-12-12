@@ -8,6 +8,7 @@ from app.models.user import User
 from app.schemas.conversation import (
     ConversationOut,
     DirectConversationCreateIn,
+    DisappearingTimerUpdateIn,
     GroupConversationCreateIn,
     GroupConversationUpdateIn,
     GroupMemberRoleUpdateIn,
@@ -199,3 +200,28 @@ async def remove_group_member(
         "removed_user_id": user_id,
         "conversation": updated.model_dump(mode="json") if updated else None,
     }
+
+
+@router.patch(
+    "/{conversation_id}/disappearing",
+    response_model=ConversationOut,
+    summary="Configure disappearing messages timer for a conversation",
+)
+async def update_disappearing_timer(
+    conversation_id: str,
+    payload: DisappearingTimerUpdateIn,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> ConversationOut:
+    conv, sys_msg = conversation_service.set_disappearing_timer(
+        db, settings, conversation_id, current_user.id, payload.timer_seconds
+    )
+    member_ids = [m.user_id for m in conv.members]
+    await _broadcast_conversation_update(conv)
+    await ws_manager.broadcast_to_users(
+        member_ids,
+        "message.new",
+        {"message": sys_msg.model_dump(mode="json")},
+    )
+    return conv

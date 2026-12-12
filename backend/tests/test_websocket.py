@@ -262,3 +262,69 @@ def test_websocket_rejects_direct_messages_when_contact_blocked(
         ).json()["items"]
         == []
     )
+
+
+def test_websocket_message_edit_and_delete_broadcast(client: TestClient) -> None:
+    alice = _register_user(client, "alice_ws_ed", "Alice")
+    bob = _register_user(client, "bob_ws_ed", "Bob")
+
+    h_alice = {"Authorization": f"Bearer {alice['access_token']}"}
+    dm_id = client.post(
+        "/api/v1/conversations/direct",
+        json={"peer_user_id": bob["user"]["id"]},
+        headers=h_alice,
+    ).json()["id"]
+
+    t_alice = _get_ws_ticket(client, alice["access_token"])
+    t_bob = _get_ws_ticket(client, bob["access_token"])
+
+    with (
+        client.websocket_connect(f"/ws?ticket={t_alice}") as ws_a,
+        client.websocket_connect(f"/ws?ticket={t_bob}") as ws_b,
+    ):
+        assert ws_a.receive_json()["type"] == "connection.ready"
+        assert ws_b.receive_json()["type"] == "connection.ready"
+        assert ws_a.receive_json()["type"] == "presence.update"
+
+        ws_a.send_json(
+            {
+                "type": "message.send",
+                "data": {
+                    "conversation_id": dm_id,
+                    "client_msg_id": "ws-ed-1",
+                    "content": "Initial WS message",
+                },
+            }
+        )
+        ack = ws_a.receive_json()
+        assert ack["type"] == "message.ack"
+        msg_id = ack["data"]["message"]["id"]
+        assert ws_b.receive_json()["type"] == "message.new"
+
+        # Edit over WS
+        ws_a.send_json(
+            {
+                "type": "message.edit",
+                "data": {"message_id": msg_id, "content": "Edited WS message"},
+            }
+        )
+        upd_a = ws_a.receive_json()
+        upd_b = ws_b.receive_json()
+        assert upd_a["type"] == "message.updated"
+        assert upd_b["type"] == "message.updated"
+        assert upd_b["data"]["message"]["content"] == "Edited WS message"
+        assert upd_b["data"]["message"]["edited_at"] is not None
+
+        # Delete over WS
+        ws_a.send_json(
+            {
+                "type": "message.delete",
+                "data": {"message_id": msg_id},
+            }
+        )
+        del_a = ws_a.receive_json()
+        del_b = ws_b.receive_json()
+        assert del_a["type"] == "message.updated"
+        assert del_b["type"] == "message.updated"
+        assert del_b["data"]["message"]["is_deleted"] is True
+        assert del_b["data"]["message"]["content"] is None

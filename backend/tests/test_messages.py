@@ -1,4 +1,10 @@
+from datetime import timedelta
+
 from fastapi.testclient import TestClient
+from sqlalchemy import update
+
+from app.db.base import utc_now
+from app.models.message import Message
 
 
 def _register_user(client: TestClient, username: str, display_name: str) -> dict:
@@ -288,3 +294,210 @@ def test_blocked_contact_rejects_direct_messages_but_allows_groups(
         ).status_code
         == 201
     )
+
+
+def test_disappearing_messages_expiration_filtering_and_permissions(
+    client: TestClient, db_engine_and_factory
+) -> None:
+    alice = _register_user(client, "alice_exp", "Alice")
+    bob = _register_user(client, "bob_exp", "Bob")
+
+    h_alice = {"Authorization": f"Bearer {alice['access_token']}"}
+    h_bob = {"Authorization": f"Bearer {bob['access_token']}"}
+
+    dm_id = client.post(
+        "/api/v1/conversations/direct",
+        json={"peer_user_id": bob["user"]["id"]},
+        headers=h_alice,
+    ).json()["id"]
+
+    # Send a permanent message before enabling timer
+    keep_res = client.post(
+        f"/api/v1/conversations/{dm_id}/messages",
+        json={"content": "Permanent hello"},
+        headers=h_alice,
+    )
+    assert keep_res.status_code == 201
+    assert keep_res.json()["expires_at"] is None
+
+    # Enable 5-minute disappearing timer
+    timer_res = client.patch(
+        f"/api/v1/conversations/{dm_id}/disappearing",
+        json={"timer_seconds": 300},
+        headers=h_alice,
+    )
+    assert timer_res.status_code == 200
+    assert timer_res.json()["disappearing_timer_seconds"] == 300
+
+    # Send a disappearing message while timer is active
+    exp_res = client.post(
+        f"/api/v1/conversations/{dm_id}/messages",
+        json={"content": "Secret ephemeral note"},
+        headers=h_alice,
+    )
+    assert exp_res.status_code == 201
+    exp_msg = exp_res.json()
+    assert exp_msg["expires_at"] is not None
+
+    # Verify unread_count for Bob includes both unread messages before expiration
+    bob_convs = client.get("/api/v1/conversations", headers=h_bob).json()
+    assert bob_convs[0]["unread_count"] == 2
+    assert bob_convs[0]["last_message"]["id"] == exp_msg["id"]
+
+    # Force the ephemeral message's expires_at into the past in SQLite
+    _engine, SessionLocal = db_engine_and_factory
+    with SessionLocal() as session:
+        session.execute(
+            update(Message)
+            .where(Message.id == exp_msg["id"])
+            .values(expires_at=utc_now() - timedelta(seconds=10))
+        )
+        session.commit()
+
+    # Backend excludes expired message from history, conversation preview, unread count, and search
+    hist = client.get(f"/api/v1/conversations/{dm_id}/messages", headers=h_bob).json()
+    contents = [m["content"] for m in hist["items"]]
+    assert "Permanent hello" in contents
+    assert "Secret ephemeral note" not in contents
+
+    bob_convs_after = client.get("/api/v1/conversations", headers=h_bob).json()
+    assert bob_convs_after[0]["unread_count"] == 1
+    assert bob_convs_after[0]["last_message"]["id"] != exp_msg["id"]
+
+    search_hits = client.get(
+        "/api/v1/messages/search", params={"q": "ephemeral"}, headers=h_bob
+    ).json()
+    assert search_hits == []
+
+    # Expired message cannot be edited, deleted, or reacted to
+    assert (
+        client.patch(
+            f"/api/v1/messages/{exp_msg['id']}",
+            json={"content": "Too late"},
+            headers=h_alice,
+        ).status_code
+        == 400
+    )
+    assert (
+        client.delete(
+            f"/api/v1/messages/{exp_msg['id']}",
+            headers=h_alice,
+        ).status_code
+        == 400
+    )
+
+    # Group timer requires admin role
+    grp_id = client.post(
+        "/api/v1/conversations/group",
+        json={"name": "Timer Group", "member_ids": [bob["user"]["id"]]},
+        headers=h_alice,
+    ).json()["id"]
+    assert (
+        client.patch(
+            f"/api/v1/conversations/{grp_id}/disappearing",
+            json={"timer_seconds": 60},
+            headers=h_bob,
+        ).status_code
+        == 403
+    )
+    grp_ok = client.patch(
+        f"/api/v1/conversations/{grp_id}/disappearing",
+        json={"timer_seconds": 60},
+        headers=h_alice,
+    )
+    assert grp_ok.status_code == 200
+    assert grp_ok.json()["disappearing_timer_seconds"] == 60
+
+    grp_off = client.patch(
+        f"/api/v1/conversations/{grp_id}/disappearing",
+        json={"timer_seconds": None},
+        headers=h_alice,
+    )
+    assert grp_off.status_code == 200
+    assert grp_off.json()["disappearing_timer_seconds"] is None
+
+
+def test_edit_and_delete_own_message_authorization(client: TestClient) -> None:
+    alice = _register_user(client, "alice_ed", "Alice")
+    bob = _register_user(client, "bob_ed", "Bob")
+
+    h_alice = {"Authorization": f"Bearer {alice['access_token']}"}
+    h_bob = {"Authorization": f"Bearer {bob['access_token']}"}
+
+    dm_id = client.post(
+        "/api/v1/conversations/direct",
+        json={"peer_user_id": bob["user"]["id"]},
+        headers=h_alice,
+    ).json()["id"]
+
+    m1 = client.post(
+        f"/api/v1/conversations/{dm_id}/messages",
+        json={"content": "Original text"},
+        headers=h_alice,
+    ).json()
+    m2 = client.post(
+        f"/api/v1/conversations/{dm_id}/messages",
+        json={"content": "Delete me"},
+        headers=h_alice,
+    ).json()
+
+    # Bob cannot edit or delete Alice's messages
+    assert (
+        client.patch(
+            f"/api/v1/messages/{m1['id']}",
+            json={"content": "Hacked"},
+            headers=h_bob,
+        ).status_code
+        == 403
+    )
+    assert (
+        client.delete(
+            f"/api/v1/messages/{m2['id']}",
+            headers=h_bob,
+        ).status_code
+        == 403
+    )
+
+    # Alice edits m1
+    edit_res = client.patch(
+        f"/api/v1/messages/{m1['id']}",
+        json={"content": "Updated text"},
+        headers=h_alice,
+    )
+    assert edit_res.status_code == 200
+    edited = edit_res.json()
+    assert edited["content"] == "Updated text"
+    assert edited["edited_at"] is not None
+
+    # Alice soft-deletes m2
+    del_res = client.delete(f"/api/v1/messages/{m2['id']}", headers=h_alice)
+    assert del_res.status_code == 200
+    deleted = del_res.json()
+    assert deleted["is_deleted"] is True
+    assert deleted["content"] is None
+
+    # Deleted message cannot be edited or reacted to
+    assert (
+        client.patch(
+            f"/api/v1/messages/{m2['id']}",
+            json={"content": "Revive"},
+            headers=h_alice,
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            f"/api/v1/messages/{m2['id']}/reactions",
+            json={"emoji": "👍"},
+            headers=h_bob,
+        ).status_code
+        == 400
+    )
+
+    # Persisted history reflects edit and soft-delete
+    hist = client.get(f"/api/v1/conversations/{dm_id}/messages", headers=h_bob).json()
+    by_id = {m["id"]: m for m in hist["items"]}
+    assert by_id[m1["id"]]["content"] == "Updated text"
+    assert by_id[m1["id"]]["edited_at"] is not None
+    assert by_id[m2["id"]]["is_deleted"] is True
+    assert by_id[m2["id"]]["content"] is None

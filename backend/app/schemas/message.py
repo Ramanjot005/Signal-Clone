@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class AttachmentOut(BaseModel):
@@ -46,6 +46,7 @@ class MessageReplyPreviewOut(BaseModel):
     sender_name: str
     content: str | None = None
     message_type: str
+    is_deleted: bool = False
 
 
 class MessageOut(BaseModel):
@@ -64,6 +65,7 @@ class MessageOut(BaseModel):
     is_deleted: bool
     created_at: datetime
     edited_at: datetime | None = None
+    expires_at: datetime | None = None
     status: Literal["sent", "delivered", "read"]
     receipts: list[MessageReceiptOut] = []
     attachments: list[AttachmentOut] = []
@@ -85,6 +87,20 @@ class MessageCreateIn(BaseModel):
         if not self.content and not self.attachment_ids:
             raise ValueError("Message must contain text content or at least one attachment.")
         return self
+
+
+class MessageUpdateIn(BaseModel):
+    """Payload to edit an existing text message."""
+
+    content: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("content")
+    @classmethod
+    def clean_content(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Edited message content cannot be blank.")
+        return cleaned
 
 
 class MarkReadIn(BaseModel):

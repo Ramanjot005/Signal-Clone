@@ -11,6 +11,7 @@ from app.schemas.message import (
     MessageCreateIn,
     MessageOut,
     MessagesPageOut,
+    MessageUpdateIn,
     ReactionOut,
     ReactionToggleIn,
 )
@@ -134,6 +135,51 @@ async def toggle_message_reaction(
         },
     )
     return reactions
+
+
+@router.patch(
+    "/messages/{message_id}",
+    response_model=MessageOut,
+    summary="Edit your own message",
+)
+async def edit_message(
+    message_id: str,
+    payload: MessageUpdateIn,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> MessageOut:
+    msg_out, member_ids = message_service.edit_message(
+        db, settings, message_id, current_user.id, payload.content
+    )
+    await ws_manager.broadcast_to_users(
+        member_ids,
+        "message.updated",
+        {"message": msg_out.model_dump(mode="json")},
+    )
+    return msg_out
+
+
+@router.delete(
+    "/messages/{message_id}",
+    response_model=MessageOut,
+    summary="Soft-delete your own message",
+)
+async def delete_message(
+    message_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> MessageOut:
+    msg_out, member_ids = message_service.delete_message(
+        db, settings, message_id, current_user.id
+    )
+    await ws_manager.broadcast_to_users(
+        member_ids,
+        "message.updated",
+        {"message": msg_out.model_dump(mode="json")},
+    )
+    return msg_out
 
 
 @router.get(

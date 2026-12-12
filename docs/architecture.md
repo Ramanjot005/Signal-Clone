@@ -31,7 +31,7 @@ erDiagram
 2. **Session Management:** Login and registration issue a signed JWT stored in an `HttpOnly` cookie (`signal_session`), protecting tokens from XSS extraction while also supporting `Authorization: Bearer` headers for API clients and automated tests.
 3. **Mock OTP Protection:** `otp_challenges` stores SHA-256 hashed 6-digit codes with `expires_at` (default 300s) and `attempts` / `max_attempts` (default 5) enforcement.
 4. **WebSocket Authentication:** Clients call `POST /api/v1/auth/ws-ticket` to mint a 30-second, single-use random ticket whose SHA-256 digest is stored in `ws_tickets`. On `/ws?ticket=...`, the server consumes the ticket atomically (`used_at`) so long-lived JWTs never appear in query parameters or proxy logs.
-5. **Authorization:** Every private route validates membership (`ConversationMember`) before reading/sending messages, viewing/downloading attachments, or modifying group settings (`role == "admin"`).
+5. **Authorization:** Every private route validates membership (`ConversationMember`) before reading/sending messages, viewing/downloading attachments, or modifying group settings (`role == "admin"`). Direct messaging rejects requests (`403`) whenever either user has blocked the other (`Contact.is_blocked`), while group conversations remain unaffected. Disappearing expiration (`Message.expires_at`) and message edit/delete ownership (`Message.sender_id`) are enforced in the backend service layer.
 
 ## Deployment Requirements (SQLite + WebSockets)
 

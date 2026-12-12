@@ -1,7 +1,18 @@
 "use client";
 
-import { useState } from "react";
-import { Download, FileText, Reply, SmilePlus } from "lucide-react";
+import { memo, useState, type KeyboardEvent } from "react";
+import {
+  Ban,
+  Check,
+  Download,
+  FileText,
+  Pencil,
+  Reply,
+  SmilePlus,
+  Timer,
+  Trash2,
+  X,
+} from "lucide-react";
 
 import { MessageStatusIcon } from "@/components/chat/message-status-icon";
 import { UserAvatar } from "@/components/common/user-avatar";
@@ -38,11 +49,13 @@ interface MessageBubbleProps {
   currentUserId: string;
   onReply: (message: Message) => void;
   onToggleReaction: (messageId: string, emoji: string) => void;
+  onEdit?: (messageId: string, content: string) => Promise<void>;
+  onDelete?: (messageId: string) => Promise<void>;
   onPreviewAttachment: (attachment: Attachment) => void;
   onJumpToMessage?: (messageId: string) => void;
 }
 
-export function MessageBubble({
+export const MessageBubble = memo(function MessageBubble({
   message,
   isOwn,
   isGroup,
@@ -51,10 +64,15 @@ export function MessageBubble({
   currentUserId,
   onReply,
   onToggleReaction,
+  onEdit,
+  onDelete,
   onPreviewAttachment,
   onJumpToMessage,
 }: MessageBubbleProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [editDraft, setEditDraft] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
 
   if (message.message_type === "system") {
     return (
@@ -87,6 +105,45 @@ export function MessageBubble({
     reactionSummary.set(r.emoji, entry);
   }
 
+  const isOptimistic = message.id.startsWith("optimistic-");
+  const canModify = isOwn && !message.is_deleted && !isOptimistic;
+
+  function startEdit() {
+    setEditDraft(message.content ?? "");
+    setEditing(true);
+    setPickerOpen(false);
+  }
+
+  async function saveEdit() {
+    const cleaned = editDraft.trim();
+    if (!cleaned || !onEdit) {
+      setEditing(false);
+      return;
+    }
+    if (cleaned === (message.content ?? "").trim()) {
+      setEditing(false);
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      await onEdit(message.id, cleaned);
+      setEditing(false);
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  function handleEditKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      void saveEdit();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      setEditing(false);
+    }
+  }
+
   return (
     <div
       id={`msg-${message.id}`}
@@ -116,31 +173,55 @@ export function MessageBubble({
         )}
       >
         {/* Hover/Focus Action Toolbar */}
-        <div
-          className={cn(
-            "absolute top-1 z-10 flex items-center gap-0.5 rounded-full border border-border bg-card/95 px-1 py-0.5 opacity-0 shadow-sm backdrop-blur-xs transition-opacity group-hover:opacity-100 focus-within:opacity-100",
-            isOwn ? "right-full mr-2" : "left-full ml-2"
-          )}
-        >
-          <button
-            type="button"
-            title="React"
-            aria-label="Add reaction"
-            onClick={() => setPickerOpen((o) => !o)}
-            className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+        {!message.is_deleted && !editing ? (
+          <div
+            className={cn(
+              "absolute top-1 z-10 flex items-center gap-0.5 rounded-full border border-border bg-card/95 px-1 py-0.5 opacity-0 shadow-sm backdrop-blur-xs transition-opacity group-hover:opacity-100 focus-within:opacity-100",
+              isOwn ? "right-full mr-2" : "left-full ml-2"
+            )}
           >
-            <SmilePlus className="size-3.5" />
-          </button>
-          <button
-            type="button"
-            title="Reply"
-            aria-label="Reply to message"
-            onClick={() => onReply(message)}
-            className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
-            <Reply className="size-3.5" />
-          </button>
-        </div>
+            <button
+              type="button"
+              title="React"
+              aria-label="Add reaction"
+              onClick={() => setPickerOpen((o) => !o)}
+              className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <SmilePlus className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              title="Reply"
+              aria-label="Reply to message"
+              onClick={() => onReply(message)}
+              className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <Reply className="size-3.5" />
+            </button>
+            {canModify && message.content !== null && onEdit ? (
+              <button
+                type="button"
+                title="Edit message"
+                aria-label="Edit message"
+                onClick={startEdit}
+                className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <Pencil className="size-3.5" />
+              </button>
+            ) : null}
+            {canModify && onDelete ? (
+              <button
+                type="button"
+                title="Delete message"
+                aria-label="Delete message"
+                onClick={() => void onDelete(message.id)}
+                className="rounded-full p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+              >
+                <Trash2 className="size-3.5" />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
 
         {pickerOpen ? (
           <div
@@ -199,64 +280,122 @@ export function MessageBubble({
             >
               <p className="font-semibold">{message.reply_to.sender_name}</p>
               <p className="line-clamp-1 opacity-85">
-                {message.reply_to.content || "Attachment"}
+                {message.reply_to.is_deleted
+                  ? "Deleted message"
+                  : message.reply_to.content || "Attachment"}
               </p>
             </button>
           ) : null}
 
-          {message.attachments.length > 0 ? (
-            <div className="mb-1.5 space-y-1.5">
-              {message.attachments.map((att) => {
-                const url = resolveMediaUrl(att.url) ?? "#";
-                const isImage = att.mime_type.startsWith("image/");
-                if (isImage) {
-                  return (
-                    <button
-                      key={att.id}
-                      type="button"
-                      onClick={() => onPreviewAttachment(att)}
-                      className="block overflow-hidden rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={url}
-                        alt={att.file_name}
-                        className="max-h-64 max-w-full rounded-xl object-cover transition-transform hover:scale-[1.01]"
-                      />
-                    </button>
-                  );
-                }
-                return (
-                  <a
-                    key={att.id}
-                    href={url}
-                    download={att.file_name}
-                    className={cn(
-                      "flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs transition-colors",
-                      isOwn
-                        ? "bg-white/15 hover:bg-white/25"
-                        : "bg-background/80 hover:bg-background"
-                    )}
-                  >
-                    <FileText className="size-4 shrink-0" />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-medium">{att.file_name}</p>
-                      <p className="opacity-75">
-                        {formatFileSize(att.file_size)}
-                      </p>
-                    </div>
-                    <Download className="size-4 shrink-0" />
-                  </a>
-                );
-              })}
-            </div>
-          ) : null}
-
-          {message.content ? (
-            <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-[1.42]">
-              {message.content}
+          {message.is_deleted ? (
+            <p className="flex items-center gap-1.5 text-[13px] italic opacity-75">
+              <Ban className="size-3.5 shrink-0" />
+              <span>This message was deleted</span>
             </p>
-          ) : null}
+          ) : (
+            <>
+              {message.attachments.length > 0 ? (
+                <div className="mb-1.5 space-y-1.5">
+                  {message.attachments.map((att) => {
+                    const url = resolveMediaUrl(att.url) ?? "#";
+                    const isImage = att.mime_type.startsWith("image/");
+                    if (isImage) {
+                      return (
+                        <button
+                          key={att.id}
+                          type="button"
+                          onClick={() => onPreviewAttachment(att)}
+                          className="block overflow-hidden rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={url}
+                            alt={att.file_name}
+                            className="max-h-64 max-w-full rounded-xl object-cover transition-transform hover:scale-[1.01]"
+                          />
+                        </button>
+                      );
+                    }
+                    return (
+                      <a
+                        key={att.id}
+                        href={url}
+                        download={att.file_name}
+                        className={cn(
+                          "flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs transition-colors",
+                          isOwn
+                            ? "bg-white/15 hover:bg-white/25"
+                            : "bg-background/80 hover:bg-background"
+                        )}
+                      >
+                        <FileText className="size-4 shrink-0" />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-medium">
+                            {att.file_name}
+                          </p>
+                          <p className="opacity-75">
+                            {formatFileSize(att.file_size)}
+                          </p>
+                        </div>
+                        <Download className="size-4 shrink-0" />
+                      </a>
+                    );
+                  })}
+                </div>
+              ) : null}
+
+              {editing ? (
+                <div className="min-w-48 space-y-1.5">
+                  <textarea
+                    rows={2}
+                    value={editDraft}
+                    onChange={(e) => setEditDraft(e.target.value)}
+                    onKeyDown={handleEditKeyDown}
+                    disabled={savingEdit}
+                    autoFocus
+                    aria-label="Edit message text"
+                    className={cn(
+                      "w-full resize-none rounded-lg border px-2 py-1 text-sm outline-none",
+                      isOwn
+                        ? "border-white/30 bg-white/15 text-white placeholder:text-white/60"
+                        : "border-border bg-background text-foreground"
+                    )}
+                  />
+                  <div className="flex items-center justify-end gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setEditing(false)}
+                      disabled={savingEdit}
+                      aria-label="Cancel edit"
+                      className="inline-flex items-center gap-0.5 rounded-md px-2 py-0.5 text-[11px] opacity-85 hover:opacity-100"
+                    >
+                      <X className="size-3" />
+                      <span>Cancel</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void saveEdit()}
+                      disabled={savingEdit || !editDraft.trim()}
+                      aria-label="Save edit"
+                      className={cn(
+                        "inline-flex items-center gap-0.5 rounded-md px-2 py-0.5 text-[11px] font-medium",
+                        isOwn
+                          ? "bg-white/25 text-white hover:bg-white/35"
+                          : "bg-[var(--signal-blue)] text-white"
+                      )}
+                    >
+                      <Check className="size-3" />
+                      <span>Save</span>
+                    </button>
+                  </div>
+                </div>
+              ) : message.content ? (
+                <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-[1.42]">
+                  {message.content}
+                </p>
+              ) : null}
+            </>
+          )}
 
           <div
             className={cn(
@@ -264,8 +403,16 @@ export function MessageBubble({
               isOwn ? "text-white/80" : "text-muted-foreground"
             )}
           >
+            {message.expires_at ? (
+              <span title="Disappearing message" className="inline-flex">
+                <Timer className="size-3 opacity-80" />
+              </span>
+            ) : null}
+            {message.edited_at && !message.is_deleted ? (
+              <span className="text-[10px] opacity-80">Edited</span>
+            ) : null}
             <span>{timeLabel}</span>
-            {isOwn ? (
+            {isOwn && !message.is_deleted ? (
               <MessageStatusIcon status={message.status} onBlueBubble />
             ) : null}
           </div>
@@ -301,4 +448,4 @@ export function MessageBubble({
       </div>
     </div>
   );
-}
+});

@@ -20,6 +20,8 @@ from app.schemas.conversation import (
 from app.schemas.user import UserOut
 from app.services.auth_service import ALLOWED_AVATAR_TYPES
 from app.services.message_service import (
+    _load_message_graph,
+    active_message_filter,
     require_conversation_member,
     serialize_message,
 )
@@ -44,47 +46,24 @@ def _require_group_admin(
     return conversation, member
 
 
-def _serialize_conversation(
-    db: Session,
+def _build_conversation_out(
     settings: Settings,
     conversation: Conversation,
     viewer_id: str,
+    last_msg_row: Message | None,
+    unread_count: int,
 ) -> ConversationOut:
     members = sorted(
         conversation.members,
         key=lambda m: (0 if m.role == "admin" else 1, m.user.display_name.lower()),
     )
-    last_msg_row = db.scalar(
-        select(Message)
-        .options(
-            joinedload(Message.sender),
-            joinedload(Message.reply_to).joinedload(Message.sender),
-            selectinload(Message.receipts),
-            selectinload(Message.attachments),
-            selectinload(Message.reactions),
-        )
-        .where(Message.conversation_id == conversation.id)
-        .order_by(desc(Message.created_at), desc(Message.id))
-        .limit(1)
-    )
-    unread_count = db.scalar(
-        select(func.count(MessageReceipt.id))
-        .join(Message, Message.id == MessageReceipt.message_id)
-        .where(
-            and_(
-                Message.conversation_id == conversation.id,
-                MessageReceipt.user_id == viewer_id,
-                MessageReceipt.status != "read",
-            )
-        )
-    ) or 0
-
     return ConversationOut(
         id=conversation.id,
         type=conversation.type,  # type: ignore[arg-type]
         name=conversation.name,
         description=conversation.description,
         avatar_url=conversation.avatar_url,
+        disappearing_timer_seconds=conversation.disappearing_timer_seconds,
         created_by=conversation.created_by,
         last_message_at=conversation.last_message_at,
         created_at=conversation.created_at,
@@ -105,6 +84,85 @@ def _serialize_conversation(
         ),
         unread_count=int(unread_count),
     )
+
+
+def _serialize_conversations_batch(
+    db: Session,
+    settings: Settings,
+    conversations: list[Conversation],
+    viewer_id: str,
+) -> list[ConversationOut]:
+    """Batch-load latest non-expired messages and unread counts to avoid N+1 queries."""
+    if not conversations:
+        return []
+
+    conv_ids = [c.id for c in conversations]
+    now = utc_now()
+    active_filter = active_message_filter(now)
+
+    ranked_subq = (
+        select(
+            Message.id.label("msg_id"),
+            func.row_number()
+            .over(
+                partition_by=Message.conversation_id,
+                order_by=(desc(Message.created_at), desc(Message.id)),
+            )
+            .label("rn"),
+        )
+        .where(and_(Message.conversation_id.in_(conv_ids), active_filter))
+        .subquery()
+    )
+    latest_msgs = list(
+        db.scalars(
+            select(Message)
+            .join(ranked_subq, Message.id == ranked_subq.c.msg_id)
+            .options(
+                joinedload(Message.sender),
+                joinedload(Message.reply_to).joinedload(Message.sender),
+                selectinload(Message.receipts),
+                selectinload(Message.attachments),
+                selectinload(Message.reactions),
+            )
+            .where(ranked_subq.c.rn == 1)
+        ).all()
+    )
+    last_msg_map = {m.conversation_id: m for m in latest_msgs}
+
+    unread_rows = db.execute(
+        select(Message.conversation_id, func.count(MessageReceipt.id))
+        .join(Message, Message.id == MessageReceipt.message_id)
+        .where(
+            and_(
+                Message.conversation_id.in_(conv_ids),
+                MessageReceipt.user_id == viewer_id,
+                MessageReceipt.status != "read",
+                active_filter,
+            )
+        )
+        .group_by(Message.conversation_id)
+    ).all()
+    unread_map = {conv_id: int(count) for conv_id, count in unread_rows}
+
+    return [
+        _build_conversation_out(
+            settings,
+            conv,
+            viewer_id,
+            last_msg_map.get(conv.id),
+            unread_map.get(conv.id, 0),
+        )
+        for conv in conversations
+    ]
+
+
+def _serialize_conversation(
+    db: Session,
+    settings: Settings,
+    conversation: Conversation,
+    viewer_id: str,
+) -> ConversationOut:
+    return _serialize_conversations_batch(db, settings, [conversation], viewer_id)[0]
 
 
 def _load_conversation_with_members(
@@ -150,7 +208,7 @@ def list_conversations(
         .order_by(desc(sort_ts))
     )
     convs = list(db.scalars(stmt).all())
-    return [_serialize_conversation(db, settings, c, user_id) for c in convs]
+    return _serialize_conversations_batch(db, settings, convs, user_id)
 
 
 def get_conversation_detail(
@@ -526,3 +584,65 @@ def remove_group_member(
 
     loaded = _load_conversation_with_members(db, conversation_id)
     return _serialize_conversation(db, settings, loaded, actor_id), remaining_ids
+
+
+def _format_duration_label(seconds: int) -> str:
+    if seconds < 60:
+        return f"{seconds} second" if seconds == 1 else f"{seconds} seconds"
+    if seconds < 3600:
+        mins = seconds // 60
+        return f"{mins} minute" if mins == 1 else f"{mins} minutes"
+    if seconds < 86400:
+        hrs = seconds // 3600
+        return f"{hrs} hour" if hrs == 1 else f"{hrs} hours"
+    if seconds < 604800:
+        days = seconds // 86400
+        return f"{days} day" if days == 1 else f"{days} days"
+    weeks = seconds // 604800
+    return f"{weeks} week" if weeks == 1 else f"{weeks} weeks"
+
+
+def set_disappearing_timer(
+    db: Session,
+    settings: Settings,
+    conversation_id: str,
+    user_id: str,
+    timer_seconds: int | None,
+):
+    """Set or disable disappearing messages timer for a conversation (admin-only for groups)."""
+    conv, member = require_conversation_member(db, conversation_id, user_id)
+    if conv.type == "group" and member.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only group administrators can configure disappearing messages.",
+        )
+
+    conv.disappearing_timer_seconds = timer_seconds
+    now = utc_now()
+    conv.last_message_at = now
+
+    actor = db.get(User, user_id)
+    actor_name = actor.display_name if actor else "Someone"
+    if timer_seconds:
+        label = _format_duration_label(timer_seconds)
+        notice = f"{actor_name} set disappearing messages timer to {label}."
+    else:
+        notice = f"{actor_name} turned off disappearing messages."
+
+    sys_msg = Message(
+        conversation_id=conversation_id,
+        sender_id=None,
+        message_type="system",
+        content=notice,
+        created_at=now,
+        expires_at=None,
+    )
+    db.add(sys_msg)
+    db.commit()
+
+    loaded_conv = _load_conversation_with_members(db, conversation_id)
+    loaded_msg = _load_message_graph(db, sys_msg.id)
+    return (
+        _serialize_conversation(db, settings, loaded_conv, user_id),
+        serialize_message(loaded_msg, user_id, settings.API_V1_PREFIX),
+    )

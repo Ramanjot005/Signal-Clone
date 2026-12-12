@@ -131,8 +131,16 @@ export function ConversationSidebar({
         <div className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
-            placeholder="Search"
+            id="sidebar-chat-search"
+            placeholder="Search (Ctrl+K)"
             value={query}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setQuery("");
+                setMessageHits([]);
+                e.currentTarget.blur();
+              }
+            }}
             onChange={(e) => {
               const next = e.target.value;
               setQuery(next);
@@ -220,11 +228,12 @@ export function ConversationSidebar({
               if (typingIds.length > 0) {
                 previewText = "typing...";
               } else if (lastMsg) {
-                const body =
-                  lastMsg.content ||
-                  (lastMsg.attachments.length > 0
-                    ? `Attachment: ${lastMsg.attachments[0].file_name}`
-                    : "");
+                const body = lastMsg.is_deleted
+                  ? "Message deleted"
+                  : lastMsg.content ||
+                    (lastMsg.attachments.length > 0
+                      ? `Attachment: ${lastMsg.attachments[0].file_name}`
+                      : "");
                 if (lastMsg.message_type === "system") {
                   previewText = body;
                 } else if (conv.type === "group") {

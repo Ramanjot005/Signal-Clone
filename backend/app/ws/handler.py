@@ -287,6 +287,50 @@ async def _handle_event(
         )
         return
 
+    if event_type == "message.edit":
+        message_id = data.get("message_id")
+        content = data.get("content")
+        if (
+            not isinstance(message_id, str)
+            or not message_id
+            or not isinstance(content, str)
+            or not content.strip()
+        ):
+            await _send_ws_error(
+                websocket,
+                "INVALID_PAYLOAD",
+                "message_id and non-empty content are required.",
+            )
+            return
+
+        msg_out, member_ids = message_service.edit_message(
+            db, settings, message_id, user_id, content.strip()
+        )
+        await ws_manager.broadcast_to_users(
+            member_ids,
+            "message.updated",
+            {"message": msg_out.model_dump(mode="json")},
+        )
+        return
+
+    if event_type == "message.delete":
+        message_id = data.get("message_id")
+        if not isinstance(message_id, str) or not message_id:
+            await _send_ws_error(
+                websocket, "INVALID_PAYLOAD", "message_id is required."
+            )
+            return
+
+        msg_out, member_ids = message_service.delete_message(
+            db, settings, message_id, user_id
+        )
+        await ws_manager.broadcast_to_users(
+            member_ids,
+            "message.updated",
+            {"message": msg_out.model_dump(mode="json")},
+        )
+        return
+
     await _send_ws_error(
         websocket, "UNKNOWN_EVENT", f"Unsupported WebSocket event '{event_type}'."
     )

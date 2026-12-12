@@ -7,6 +7,7 @@ import {
   LogOut,
   Shield,
   ShieldOff,
+  Timer,
   UserMinus,
   UserPlus,
   X,
@@ -20,12 +21,22 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ApiError, conversationsApi, usersApi } from "@/lib/api";
 import {
+  formatDisappearingTimer,
   formatLastSeenLabel,
   getConversationAvatar,
   getConversationTitle,
   getPeerUser,
 } from "@/lib/conversation-helpers";
 import type { User } from "@/types";
+
+const DISAPPEARING_PRESETS: Array<{ label: string; seconds: number | null }> = [
+  { label: "Off", seconds: null },
+  { label: "30 seconds", seconds: 30 },
+  { label: "5 minutes", seconds: 300 },
+  { label: "1 hour", seconds: 3600 },
+  { label: "1 day", seconds: 86400 },
+  { label: "1 week", seconds: 604800 },
+];
 
 interface GroupInfoDrawerProps {
   open: boolean;
@@ -39,6 +50,7 @@ export function GroupInfoDrawer({ open, onClose }: GroupInfoDrawerProps) {
     wsStatus,
     upsertConversation,
     removeConversationLocal,
+    setDisappearingTimer,
     pushToast,
   } = useChat();
 
@@ -172,6 +184,19 @@ export function GroupInfoDrawer({ open, onClose }: GroupInfoDrawerProps) {
     }
   }
 
+  const canConfigureTimer = conv.type === "direct" || isAdmin;
+  const currentTimer = conv.disappearing_timer_seconds ?? null;
+
+  async function handleTimerChange(value: string) {
+    const seconds = value === "off" ? null : Number(value);
+    setBusy(true);
+    try {
+      await setDisappearingTimer(conv.id, seconds);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <>
       <div
@@ -300,6 +325,40 @@ export function GroupInfoDrawer({ open, onClose }: GroupInfoDrawerProps) {
             </div>
           </form>
         ) : null}
+
+        <div className="space-y-2 border-t border-border pt-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-xs font-medium">
+              <Timer className="size-3.5 text-[var(--signal-blue)]" />
+              <span>Disappearing Messages</span>
+            </span>
+            <span className="text-xs text-muted-foreground">
+              {formatDisappearingTimer(currentTimer)}
+            </span>
+          </div>
+          {canConfigureTimer ? (
+            <select
+              aria-label="Disappearing messages timer"
+              disabled={busy}
+              value={currentTimer === null ? "off" : String(currentTimer)}
+              onChange={(e) => void handleTimerChange(e.target.value)}
+              className="h-8 w-full rounded-lg border border-border bg-background px-2.5 text-xs outline-none focus:border-[var(--signal-blue)]"
+            >
+              {DISAPPEARING_PRESETS.map((preset) => (
+                <option
+                  key={preset.label}
+                  value={preset.seconds === null ? "off" : String(preset.seconds)}
+                >
+                  {preset.label}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <p className="text-[11px] text-muted-foreground">
+              Only group administrators can change this timer.
+            </p>
+          )}
+        </div>
 
         {conv.type === "group" ? (
           <>

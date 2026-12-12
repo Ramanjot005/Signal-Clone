@@ -243,6 +243,15 @@ export const conversationsApi = {
       method: "DELETE",
     });
   },
+  setDisappearingTimer(conversationId: string, timerSeconds: number | null) {
+    return apiRequest<Conversation>(
+      `/api/v1/conversations/${conversationId}/disappearing`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ timer_seconds: timerSeconds }),
+      }
+    );
+  },
 };
 
 export const messagesApi = {
@@ -283,6 +292,17 @@ export const messagesApi = {
     return apiRequest<Reaction[]>(`/api/v1/messages/${messageId}/reactions`, {
       method: "POST",
       body: JSON.stringify({ emoji }),
+    });
+  },
+  edit(messageId: string, content: string) {
+    return apiRequest<Message>(`/api/v1/messages/${messageId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ content }),
+    });
+  },
+  remove(messageId: string) {
+    return apiRequest<Message>(`/api/v1/messages/${messageId}`, {
+      method: "DELETE",
     });
   },
   search(query: string, conversationId?: string) {

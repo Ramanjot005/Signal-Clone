@@ -1,11 +1,12 @@
+from datetime import datetime, timedelta
 from typing import Literal
 
 from fastapi import HTTPException, status
-from sqlalchemy import and_, desc, or_, select, tuple_
+from sqlalchemy import and_, delete, desc, or_, select, tuple_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core.config import Settings
-from app.db.base import utc_now
+from app.db.base import ensure_utc, utc_now
 from app.models.contact import Contact
 from app.models.conversation import Conversation, ConversationMember
 from app.models.message import Attachment, Message, MessageReceipt, Reaction
@@ -96,6 +97,19 @@ def _compute_message_status(
     return "sent"
 
 
+def active_message_filter(now: datetime | None = None):
+    """SQL predicate excluding disappearing messages whose expiration has elapsed."""
+    current = now or utc_now()
+    return or_(Message.expires_at.is_(None), Message.expires_at > current)
+
+
+def is_message_expired(message: Message, now: datetime | None = None) -> bool:
+    """Return True when a disappearing message has passed its expires_at timestamp."""
+    if message.expires_at is None:
+        return False
+    return ensure_utc(message.expires_at) <= (now or utc_now())
+
+
 def serialize_message(
     message: Message, viewer_id: str, api_prefix: str
 ) -> MessageOut:
@@ -114,14 +128,19 @@ def serialize_message(
             if message.reply_to.sender is not None
             else "System"
         )
+        reply_unavailable = (
+            message.reply_to.is_deleted or is_message_expired(message.reply_to)
+        )
         reply_preview = MessageReplyPreviewOut(
             id=message.reply_to.id,
             sender_id=message.reply_to.sender_id,
             sender_name=reply_sender,
-            content=message.reply_to.content,
+            content=None if reply_unavailable else message.reply_to.content,
             message_type=message.reply_to.message_type,
+            is_deleted=message.reply_to.is_deleted,
         )
 
+    is_deleted = bool(message.is_deleted)
     return MessageOut(
         id=message.id,
         conversation_id=message.conversation_id,
@@ -130,12 +149,13 @@ def serialize_message(
         sender_avatar_url=sender_avatar,
         client_msg_id=message.client_msg_id,
         message_type=message.message_type,  # type: ignore[arg-type]
-        content=message.content,
+        content=None if is_deleted else message.content,
         reply_to_id=message.reply_to_id,
         reply_to=reply_preview,
-        is_deleted=message.is_deleted,
+        is_deleted=is_deleted,
         created_at=message.created_at,
         edited_at=message.edited_at,
+        expires_at=message.expires_at,
         status=_compute_message_status(message, viewer_id),
         receipts=[
             MessageReceiptOut(
@@ -146,10 +166,18 @@ def serialize_message(
             )
             for r in message.receipts
         ],
-        attachments=[
-            serialize_attachment(att, api_prefix) for att in message.attachments
-        ],
-        reactions=[ReactionOut.model_validate(rx) for rx in message.reactions],
+        attachments=(
+            []
+            if is_deleted
+            else [
+                serialize_attachment(att, api_prefix) for att in message.attachments
+            ]
+        ),
+        reactions=(
+            []
+            if is_deleted
+            else [ReactionOut.model_validate(rx) for rx in message.reactions]
+        ),
     )
 
 
@@ -195,7 +223,12 @@ def list_messages(
             selectinload(Message.attachments),
             selectinload(Message.reactions),
         )
-        .where(Message.conversation_id == conversation_id)
+        .where(
+            and_(
+                Message.conversation_id == conversation_id,
+                active_message_filter(),
+            )
+        )
     )
 
     if before_id:
@@ -270,7 +303,11 @@ def send_message(
 
     if payload.reply_to_id:
         parent = db.get(Message, payload.reply_to_id)
-        if parent is None or parent.conversation_id != conversation_id:
+        if (
+            parent is None
+            or parent.conversation_id != conversation_id
+            or is_message_expired(parent)
+        ):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Reply target message does not belong to this conversation.",
@@ -299,6 +336,11 @@ def send_message(
 
     now = utc_now()
     msg_type = "attachment" if attachments_to_link and not payload.content else "text"
+    expires_at = (
+        now + timedelta(seconds=conversation.disappearing_timer_seconds)
+        if conversation.disappearing_timer_seconds
+        else None
+    )
 
     message = Message(
         conversation_id=conversation_id,
@@ -308,6 +350,7 @@ def send_message(
         content=payload.content,
         reply_to_id=payload.reply_to_id,
         created_at=now,
+        expires_at=expires_at,
     )
     db.add(message)
     db.flush()
@@ -360,6 +403,7 @@ def mark_messages_delivered(
                 MessageReceipt.message_id.in_(message_ids),
                 MessageReceipt.user_id == user_id,
                 MessageReceipt.status == "sent",
+                active_message_filter(),
             )
         )
     )
@@ -405,6 +449,7 @@ def mark_conversation_read(
         Message.conversation_id == conversation_id,
         MessageReceipt.user_id == user_id,
         MessageReceipt.status != "read",
+        active_message_filter(),
     ]
     if cutoff_msg is not None:
         conditions.append(
@@ -451,6 +496,11 @@ def toggle_reaction(
         )
 
     require_conversation_member(db, message.conversation_id, user_id)
+    if message.is_deleted or is_message_expired(message):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot react to a deleted or expired message.",
+        )
 
     existing = db.scalar(
         select(Reaction).where(
@@ -520,6 +570,7 @@ def search_messages(
             and_(
                 Message.conversation_id.in_(conv_ids),
                 Message.is_deleted.is_(False),
+                active_message_filter(),
                 Message.content.ilike(f"%{cleaned}%"),
             )
         )
@@ -539,6 +590,80 @@ def get_conversation_member_ids(db: Session, conversation_id: str) -> list[str]:
             )
         ).all()
     )
+
+
+def edit_message(
+    db: Session,
+    settings: Settings,
+    message_id: str,
+    user_id: str,
+    new_content: str,
+) -> tuple[MessageOut, list[str]]:
+    """Edit the content of a user's own non-deleted, non-expired message."""
+    message = _load_message_graph(db, message_id)
+    require_conversation_member(db, message.conversation_id, user_id)
+
+    if message.sender_id != user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only edit your own messages.",
+        )
+    if message.message_type == "system":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="System messages cannot be edited.",
+        )
+    if message.is_deleted or is_message_expired(message):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Deleted or expired messages cannot be edited.",
+        )
+
+    message.content = new_content
+    message.edited_at = utc_now()
+    db.commit()
+
+    loaded = _load_message_graph(db, message_id)
+    member_ids = get_conversation_member_ids(db, message.conversation_id)
+    return serialize_message(loaded, user_id, settings.API_V1_PREFIX), member_ids
+
+
+def delete_message(
+    db: Session,
+    settings: Settings,
+    message_id: str,
+    user_id: str,
+) -> tuple[MessageOut, list[str]]:
+    """Soft-delete a user's own message while preserving conversation history safely."""
+    message = _load_message_graph(db, message_id)
+    require_conversation_member(db, message.conversation_id, user_id)
+
+    if message.sender_id != user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only delete your own messages.",
+        )
+    if message.message_type == "system":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="System messages cannot be deleted.",
+        )
+    if is_message_expired(message):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Expired messages cannot be deleted.",
+        )
+
+    if not message.is_deleted:
+        message.is_deleted = True
+        message.content = None
+        message.edited_at = utc_now()
+        db.execute(delete(Reaction).where(Reaction.message_id == message.id))
+        db.commit()
+
+    loaded = _load_message_graph(db, message_id)
+    member_ids = get_conversation_member_ids(db, message.conversation_id)
+    return serialize_message(loaded, user_id, settings.API_V1_PREFIX), member_ids
 
 
 def get_peer_user_ids_for_presence(db: Session, user_id: str) -> list[str]:

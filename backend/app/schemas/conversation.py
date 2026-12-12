@@ -25,6 +25,7 @@ class ConversationOut(BaseModel):
     name: str | None = None
     description: str | None = None
     avatar_url: str | None = None
+    disappearing_timer_seconds: int | None = None
     created_by: str | None = None
     last_message_at: datetime | None = None
     created_at: datetime
@@ -82,3 +83,16 @@ class GroupMemberRoleUpdateIn(BaseModel):
     """Promote or demote a group member."""
 
     role: Literal["admin", "member"]
+
+
+class DisappearingTimerUpdateIn(BaseModel):
+    """Set or clear disappearing messages timer (seconds; 0 or null disables)."""
+
+    timer_seconds: int | None = Field(default=None, ge=0, le=2419200)
+
+    @field_validator("timer_seconds")
+    @classmethod
+    def normalize_zero(cls, value: int | None) -> int | None:
+        if value == 0:
+            return None
+        return value

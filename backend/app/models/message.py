@@ -65,6 +65,9 @@ class Message(Base):
     edited_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), index=True, nullable=True
+    )
 
     conversation: Mapped["Conversation"] = relationship(back_populates="messages")
     sender: Mapped["User | None"] = relationship(

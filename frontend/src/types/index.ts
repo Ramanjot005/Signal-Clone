@@ -75,6 +75,7 @@ export interface MessageReplyPreview {
   sender_name: string;
   content: string | null;
   message_type: string;
+  is_deleted?: boolean;
 }
 
 export type MessageStatus = "sending" | "sent" | "delivered" | "read";
@@ -93,6 +94,7 @@ export interface Message {
   is_deleted: boolean;
   created_at: string;
   edited_at: string | null;
+  expires_at?: string | null;
   status: MessageStatus;
   receipts: MessageReceipt[];
   attachments: Attachment[];
@@ -119,6 +121,7 @@ export interface Conversation {
   name: string | NoneOrString;
   description: string | null;
   avatar_url: string | null;
+  disappearing_timer_seconds?: number | null;
   created_by: string | null;
   last_message_at: string | null;
   created_at: string;

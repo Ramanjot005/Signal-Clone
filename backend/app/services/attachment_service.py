@@ -6,6 +6,7 @@ from sqlalchemy import and_, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import Settings
+from app.db.base import ensure_utc, utc_now
 from app.models.conversation import ConversationMember
 from app.models.message import Attachment, Message
 from app.schemas.message import AttachmentOut
@@ -138,6 +139,13 @@ def get_authorized_attachment_path(
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Parent message not found.",
+            )
+        if message.is_deleted or (
+            message.expires_at is not None and ensure_utc(message.expires_at) <= utc_now()
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Attachment is no longer available.",
             )
         member = db.scalar(
             select(ConversationMember).where(

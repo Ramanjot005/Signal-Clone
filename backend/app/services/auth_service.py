@@ -3,7 +3,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi import HTTPException, UploadFile, status
-from sqlalchemy import or_, select
+from sqlalchemy import and_, desc, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -44,8 +44,86 @@ def request_otp(
     db: Session, settings: Settings, payload: OtpRequestIn
 ) -> OtpRequestOut:
     """Create a time-limited mock OTP challenge for registration verification."""
+    if payload.purpose == "register":
+        existing_user = db.scalar(
+            select(User.id).where(
+                or_(
+                    User.phone_number == payload.identifier,
+                    User.username == payload.identifier,
+                )
+            )
+        )
+        if existing_user is not None:
+            detail = (
+                "Phone number is already registered."
+                if payload.identifier.startswith("+")
+                else "Username is already taken."
+            )
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=detail,
+            )
+
+    now = utc_now()
+    if settings.OTP_RESEND_COOLDOWN_SECONDS > 0:
+        latest = db.scalar(
+            select(OtpChallenge)
+            .where(
+                and_(
+                    OtpChallenge.identifier == payload.identifier,
+                    OtpChallenge.purpose == payload.purpose,
+                )
+            )
+            .order_by(desc(OtpChallenge.created_at))
+        )
+        if latest is not None:
+            elapsed = (now - ensure_utc(latest.created_at)).total_seconds()
+            if elapsed < settings.OTP_RESEND_COOLDOWN_SECONDS:
+                retry_after = max(
+                    1, int(settings.OTP_RESEND_COOLDOWN_SECONDS - elapsed)
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail=f"Please wait {retry_after} seconds before requesting a new OTP.",
+                    headers={"Retry-After": str(retry_after)},
+                )
+
+    window_start = now - timedelta(seconds=settings.OTP_RATE_LIMIT_WINDOW_SECONDS)
+    recent_count = (
+        db.scalar(
+            select(func.count(OtpChallenge.id)).where(
+                and_(
+                    OtpChallenge.identifier == payload.identifier,
+                    OtpChallenge.purpose == payload.purpose,
+                    OtpChallenge.created_at >= window_start,
+                )
+            )
+        )
+        or 0
+    )
+    if recent_count >= settings.OTP_RATE_LIMIT_MAX_REQUESTS:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many OTP requests for this identifier. Please try again later.",
+            headers={"Retry-After": "60"},
+        )
+
+    # Invalidate older unverified challenges for this identifier before issuing a new one
+    db.execute(
+        update(OtpChallenge)
+        .where(
+            and_(
+                OtpChallenge.identifier == payload.identifier,
+                OtpChallenge.purpose == payload.purpose,
+                OtpChallenge.verified_at.is_(None),
+            )
+        )
+        .values(expires_at=now)
+        .execution_options(synchronize_session=False)
+    )
+
     raw_code = generate_otp_code()
-    expires_at = utc_now() + timedelta(seconds=settings.OTP_EXPIRE_SECONDS)
+    expires_at = now + timedelta(seconds=settings.OTP_EXPIRE_SECONDS)
 
     challenge = OtpChallenge(
         identifier=payload.identifier,
@@ -59,12 +137,14 @@ def request_otp(
     db.commit()
     db.refresh(challenge)
 
+    show_mock = settings.APP_ENV != "production" or settings.MOCK_OTP_ENABLED
     return OtpRequestOut(
         challenge_id=challenge.id,
         identifier=challenge.identifier,
         expires_in_seconds=settings.OTP_EXPIRE_SECONDS,
         max_attempts=challenge.max_attempts,
-        mock_otp=raw_code if settings.APP_ENV != "production" else None,
+        resend_cooldown_seconds=settings.OTP_RESEND_COOLDOWN_SECONDS,
+        mock_otp=raw_code if show_mock else None,
     )
 
 
@@ -136,6 +216,14 @@ def register_user(db: Session, payload: RegisterIn) -> tuple[User, str]:
             detail="Invalid or expired OTP verification token.",
         ) from exc
 
+    challenge_id = token_payload.get("challenge_id")
+    challenge = db.get(OtpChallenge, str(challenge_id)) if challenge_id else None
+    if challenge is None or challenge.verified_at is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="OTP verification challenge is invalid or unverified.",
+        )
+
     verified_identifier = str(token_payload["sub"])
     if verified_identifier not in {payload.username, payload.phone_number}:
         raise HTTPException(
@@ -172,13 +260,14 @@ def register_user(db: Session, payload: RegisterIn) -> tuple[User, str]:
         avatar_url=payload.avatar_url,
         is_verified=True,
         is_online=True,
+        token_version=1,
         last_seen_at=utc_now(),
     )
     db.add(user)
     db.commit()
     db.refresh(user)
 
-    access_token = create_access_token(user.id)
+    access_token = create_access_token(user.id, token_version=user.token_version)
     return user, access_token
 
 
@@ -203,14 +292,26 @@ def authenticate_user(db: Session, payload: LoginIn) -> tuple[User, str]:
     db.commit()
     db.refresh(user)
 
-    access_token = create_access_token(user.id)
+    access_token = create_access_token(user.id, token_version=user.token_version)
     return user, access_token
 
 
 def logout_user(db: Session, user: User) -> None:
-    """Mark user offline and record last_seen_at on logout."""
+    """Invalidate active tokens/WS tickets, mark user offline, and record last_seen_at."""
+    now = utc_now()
+    user.token_version += 1
     user.is_online = False
-    user.last_seen_at = utc_now()
+    user.last_seen_at = now
+    db.execute(
+        update(WebSocketTicket)
+        .where(
+            and_(
+                WebSocketTicket.user_id == user.id,
+                WebSocketTicket.used_at.is_(None),
+            )
+        )
+        .values(used_at=now)
+    )
     db.commit()
 
 
@@ -242,7 +343,8 @@ async def save_user_avatar(
     db: Session, settings: Settings, user: User, file: UploadFile
 ) -> User:
     """Validate and persist a profile avatar image locally."""
-    if file.content_type not in ALLOWED_AVATAR_TYPES:
+    content_type = (file.content_type or "").lower()
+    if content_type not in ALLOWED_AVATAR_TYPES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Avatar must be a PNG, JPEG, WEBP, or GIF image.",
@@ -259,7 +361,7 @@ async def save_user_avatar(
     avatars_dir = Path(settings.UPLOAD_DIR) / "avatars"
     avatars_dir.mkdir(parents=True, exist_ok=True)
 
-    ext = ALLOWED_AVATAR_TYPES[file.content_type]
+    ext = ALLOWED_AVATAR_TYPES[content_type]
     filename = f"{user.id}_{uuid4().hex[:12]}{ext}"
     target_path = avatars_dir / filename
     target_path.write_bytes(data)

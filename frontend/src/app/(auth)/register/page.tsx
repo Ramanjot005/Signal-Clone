@@ -19,6 +19,7 @@ import {
 import {
   COUNTRIES,
   CountryCodeSelect,
+  DEFAULT_COUNTRY,
   type CountryOption,
 } from "@/components/auth/country-code-select";
 import { OtpInputGroup } from "@/components/auth/otp-input-group";
@@ -31,16 +32,44 @@ import { ApiError, authApi } from "@/lib/api";
 
 type OnboardingStep = "phone" | "otp" | "profile";
 
-const RESEND_COOLDOWN_SECONDS = 30;
+const DEFAULT_RESEND_COOLDOWN_SECONDS = 30;
+const REGISTER_STORAGE_KEY = "signal_register_flow_v1";
+const USERNAME_RE = /^[a-zA-Z0-9_]{3,32}$/;
+
+interface PersistedRegisterState {
+  step: OnboardingStep;
+  countryCode: string;
+  localPhone: string;
+  challengeId: string | null;
+  verifiedPhone: string;
+  mockOtpHint: string | null;
+  resendUntilMs: number;
+  verificationToken: string | null;
+  expiresAtMs: number;
+}
+
+function sanitizePhoneInput(value: string): string {
+  return value.replace(/[^\d\s()-]/g, "");
+}
+
+function clearPersistedRegisterState(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(REGISTER_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export default function RegisterPage() {
   const router = useRouter();
   const { user, isLoading, setUser } = useAuth();
 
   const [step, setStep] = useState<OnboardingStep>("phone");
+  const [hydrated, setHydrated] = useState(false);
 
   // Screen 1: Phone number
-  const [country, setCountry] = useState<CountryOption>(COUNTRIES[0]);
+  const [country, setCountry] = useState<CountryOption>(DEFAULT_COUNTRY);
   const [localPhone, setLocalPhone] = useState("");
 
   // Screen 2: OTP verification
@@ -48,6 +77,7 @@ export default function RegisterPage() {
   const [verifiedPhone, setVerifiedPhone] = useState<string>("");
   const [mockOtpHint, setMockOtpHint] = useState<string | null>(null);
   const [otpCode, setOtpCode] = useState("");
+  const [resendUntilMs, setResendUntilMs] = useState<number>(0);
   const [resendSeconds, setResendSeconds] = useState(0);
   const [verificationToken, setVerificationToken] = useState<string | null>(
     null
@@ -70,13 +100,111 @@ export default function RegisterPage() {
     }
   }, [isLoading, user, router]);
 
+  // Restore ongoing verification flow on refresh without bypassing verification
   useEffect(() => {
-    if (resendSeconds <= 0) return;
+    const frame = window.requestAnimationFrame(() => {
+      try {
+        const raw = window.sessionStorage.getItem(REGISTER_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Partial<PersistedRegisterState>;
+          const now = Date.now();
+          if (parsed.expiresAtMs && parsed.expiresAtMs > now) {
+            const matchedCountry =
+              COUNTRIES.find((c) => c.code === parsed.countryCode) ??
+              DEFAULT_COUNTRY;
+            setCountry(matchedCountry);
+            if (typeof parsed.localPhone === "string") {
+              setLocalPhone(sanitizePhoneInput(parsed.localPhone));
+            }
+            if (
+              parsed.step === "profile" &&
+              parsed.verificationToken &&
+              parsed.verifiedPhone
+            ) {
+              setChallengeId(parsed.challengeId ?? null);
+              setVerifiedPhone(parsed.verifiedPhone);
+              setVerificationToken(parsed.verificationToken);
+              setStep("profile");
+            } else if (
+              parsed.step === "otp" &&
+              parsed.challengeId &&
+              parsed.verifiedPhone
+            ) {
+              setChallengeId(parsed.challengeId);
+              setVerifiedPhone(parsed.verifiedPhone);
+              setMockOtpHint(parsed.mockOtpHint ?? null);
+              const until =
+                typeof parsed.resendUntilMs === "number"
+                  ? parsed.resendUntilMs
+                  : 0;
+              setResendUntilMs(until);
+              setResendSeconds(Math.max(0, Math.ceil((until - now) / 1000)));
+              setStep("otp");
+            }
+          } else {
+            clearPersistedRegisterState();
+          }
+        }
+      } catch {
+        clearPersistedRegisterState();
+      } finally {
+        setHydrated(true);
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    if (step === "phone") {
+      clearPersistedRegisterState();
+      return;
+    }
+    const payload: PersistedRegisterState = {
+      step,
+      countryCode: country.code,
+      localPhone,
+      challengeId,
+      verifiedPhone,
+      mockOtpHint,
+      resendUntilMs,
+      verificationToken,
+      expiresAtMs: Date.now() + 14 * 60 * 1000,
+    };
+    try {
+      window.sessionStorage.setItem(
+        REGISTER_STORAGE_KEY,
+        JSON.stringify(payload)
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [
+    hydrated,
+    step,
+    country.code,
+    localPhone,
+    challengeId,
+    verifiedPhone,
+    mockOtpHint,
+    resendUntilMs,
+    verificationToken,
+  ]);
+
+  useEffect(() => {
+    if (resendUntilMs <= 0) return;
     const timer = window.setInterval(() => {
-      setResendSeconds((prev) => (prev <= 1 ? 0 : prev - 1));
+      const remaining = Math.max(
+        0,
+        Math.ceil((resendUntilMs - Date.now()) / 1000)
+      );
+      setResendSeconds(remaining);
+      if (remaining === 0) {
+        window.clearInterval(timer);
+      }
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [resendSeconds]);
+  }, [resendUntilMs]);
 
   const avatarPreviewUrl = useMemo(() => {
     if (!avatarFile) return null;
@@ -93,19 +221,24 @@ export default function RegisterPage() {
 
   const localDigits = localPhone.replace(/\D/g, "");
   const fullPhone = localDigits ? `${country.dialCode}${localDigits}` : "";
-  const totalDigits = fullPhone.replace(/\D/g, "").length;
-  const isPhoneValid = totalDigits >= 7 && totalDigits <= 15;
+  const isPhoneValid = /^\+[1-9]\d{6,14}$/.test(fullPhone);
 
   async function requestOtpChallenge(targetPhone: string) {
+    if (busy) return;
     setError(null);
     setBusy(true);
     try {
       const res = await authApi.requestOtp(targetPhone);
+      const cooldown =
+        res.resend_cooldown_seconds ?? DEFAULT_RESEND_COOLDOWN_SECONDS;
+      const until = Date.now() + cooldown * 1000;
       setChallengeId(res.challenge_id);
       setVerifiedPhone(res.identifier);
       setMockOtpHint(res.mock_otp);
       setOtpCode("");
-      setResendSeconds(RESEND_COOLDOWN_SECONDS);
+      setVerificationToken(null);
+      setResendUntilMs(until);
+      setResendSeconds(cooldown);
       setStep("otp");
     } catch (err) {
       setError(
@@ -120,6 +253,7 @@ export default function RegisterPage() {
 
   async function handlePhoneSubmit(e: FormEvent) {
     e.preventDefault();
+    if (busy) return;
     if (!isPhoneValid) {
       setError("Please enter a valid phone number (7 to 15 digits total).");
       return;
@@ -129,7 +263,7 @@ export default function RegisterPage() {
 
   async function handleVerifyOtp(e: FormEvent) {
     e.preventDefault();
-    if (!challengeId || otpCode.length !== 6) return;
+    if (busy || !challengeId || otpCode.length !== 6) return;
     setError(null);
     setBusy(true);
     try {
@@ -147,15 +281,35 @@ export default function RegisterPage() {
 
   async function handleCompleteRegistration(e: FormEvent) {
     e.preventDefault();
-    if (!verificationToken) return;
+    if (busy || !verificationToken) return;
     setError(null);
+
+    const cleanedName = displayName.trim();
+    if (!cleanedName) {
+      setError("Enter your display name.");
+      return;
+    }
+
+    const cleanedUsername = username.trim().replace(/^@/, "").toLowerCase();
+    if (cleanedUsername && !USERNAME_RE.test(cleanedUsername)) {
+      setError(
+        "Username must be 3 to 32 characters (letters, numbers, or underscores)."
+      );
+      return;
+    }
+
+    if (password.length < 8) {
+      setError("Password must be at least 8 characters long.");
+      return;
+    }
+
     setBusy(true);
     try {
       const res = await authApi.register({
         phone_number: verifiedPhone,
-        username: username.trim() ? username.trim().replace(/^@/, "") : undefined,
+        username: cleanedUsername || undefined,
         password,
-        display_name: displayName.trim(),
+        display_name: cleanedName,
         about: about.trim() || undefined,
         verification_token: verificationToken,
       });
@@ -164,6 +318,7 @@ export default function RegisterPage() {
       if (avatarFile) {
         finalUser = await authApi.uploadAvatar(avatarFile);
       }
+      clearPersistedRegisterState();
       setUser(finalUser);
       router.replace("/");
     } catch (err) {
@@ -180,6 +335,18 @@ export default function RegisterPage() {
     if (file) {
       setAvatarFile(file);
     }
+  }
+
+  function resetToPhoneStep() {
+    setStep("phone");
+    setError(null);
+    setOtpCode("");
+    setChallengeId(null);
+    setMockOtpHint(null);
+    setVerificationToken(null);
+    setResendUntilMs(0);
+    setResendSeconds(0);
+    clearPersistedRegisterState();
   }
 
   const stepsMeta: { id: OnboardingStep; label: string; num: number }[] = [
@@ -259,7 +426,7 @@ export default function RegisterPage() {
 
           {/* SCREEN 1: PHONE NUMBER */}
           {step === "phone" ? (
-            <form onSubmit={handlePhoneSubmit} className="space-y-4">
+            <form onSubmit={handlePhoneSubmit} noValidate className="space-y-4">
               <div className="space-y-2">
                 <label
                   htmlFor="phone-local"
@@ -275,16 +442,20 @@ export default function RegisterPage() {
                   />
                   <Input
                     id="phone-local"
+                    name="register_phone"
                     type="tel"
-                    inputMode="tel"
-                    placeholder="555 019 9234"
+                    inputMode="numeric"
+                    placeholder="98765 43210"
                     value={localPhone}
                     onChange={(e) => {
-                      setLocalPhone(e.target.value);
+                      setLocalPhone(sanitizePhoneInput(e.target.value));
                       if (error) setError(null);
                     }}
+                    disabled={busy}
                     className="h-11 flex-1 tabular-nums"
-                    required
+                    autoComplete="off"
+                    data-lpignore="true"
+                    data-1p-ignore="true"
                     autoFocus
                   />
                 </div>
@@ -301,9 +472,9 @@ export default function RegisterPage() {
               <div className="flex items-start gap-2.5 rounded-xl border border-border bg-muted/50 p-3 text-xs text-muted-foreground">
                 <Info className="mt-0.5 size-4 shrink-0 text-[var(--signal-blue)]" />
                 <p className="leading-relaxed">
-                  <strong>Mock OTP Mode:</strong> No real SMS is dispatched. The
-                  backend issues a temporary 6-digit verification code on the
-                  next screen for local testing.
+                  <strong>Mock OTP Mode:</strong> No real SMS is dispatched.
+                  This assignment uses a backend-generated 6-digit mock
+                  verification code with expiry and attempt limits.
                 </p>
               </div>
 
@@ -328,12 +499,9 @@ export default function RegisterPage() {
                 <span className="font-medium tabular-nums">{verifiedPhone}</span>
                 <button
                   type="button"
-                  onClick={() => {
-                    setStep("phone");
-                    setError(null);
-                    setOtpCode("");
-                  }}
-                  className="inline-flex items-center gap-1 font-medium text-[var(--signal-blue)] hover:underline"
+                  disabled={busy}
+                  onClick={resetToPhoneStep}
+                  className="inline-flex items-center gap-1 font-medium text-[var(--signal-blue)] hover:underline disabled:opacity-50"
                 >
                   <ArrowLeft className="size-3" />
                   Edit number
@@ -345,7 +513,7 @@ export default function RegisterPage() {
                   <div className="flex items-center gap-2">
                     <ShieldCheck className="size-4 shrink-0 text-[var(--signal-blue)]" />
                     <span>
-                      Mock OTP:{" "}
+                      Mock OTP (no SMS sent):{" "}
                       <strong className="font-mono text-sm tracking-wider">
                         {mockOtpHint}
                       </strong>
@@ -353,16 +521,26 @@ export default function RegisterPage() {
                   </div>
                   <button
                     type="button"
+                    disabled={busy}
                     onClick={() => {
                       setOtpCode(mockOtpHint);
                       setError(null);
                     }}
-                    className="rounded-lg bg-[var(--signal-blue)] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[var(--signal-blue-hover)]"
+                    className="rounded-lg bg-[var(--signal-blue)] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[var(--signal-blue-hover)] disabled:opacity-50"
                   >
                     Autofill
                   </button>
                 </div>
-              ) : null}
+              ) : (
+                <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300">
+                  <Info className="mt-0.5 size-4 shrink-0" />
+                  <p className="leading-relaxed">
+                    No SMS provider is configured and mock OTP display is
+                    disabled on this server. Contact an administrator or enable{" "}
+                    <code>MOCK_OTP_ENABLED</code> for demo verification.
+                  </p>
+                </div>
+              )}
 
               <OtpInputGroup
                 value={otpCode}
@@ -408,12 +586,24 @@ export default function RegisterPage() {
 
           {/* SCREEN 3: PROFILE SETUP */}
           {step === "profile" ? (
-            <form onSubmit={handleCompleteRegistration} className="space-y-4">
+            <form
+              onSubmit={handleCompleteRegistration}
+              noValidate
+              className="space-y-4"
+            >
               <div className="flex items-center justify-between rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-400">
                 <span className="flex items-center gap-1.5">
                   <CheckCircle2 className="size-4 shrink-0" />
                   <span>Phone verified: {verifiedPhone}</span>
                 </span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={resetToPhoneStep}
+                  className="text-[11px] font-medium underline hover:opacity-80"
+                >
+                  Change
+                </button>
               </div>
 
               {/* Avatar upload + preview */}
@@ -474,7 +664,11 @@ export default function RegisterPage() {
                   id="display-name"
                   placeholder="Alex Rivera"
                   value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
+                  onChange={(e) => {
+                    setDisplayName(e.target.value);
+                    if (error) setError(null);
+                  }}
+                  disabled={busy}
                   required
                   autoFocus
                 />
@@ -495,7 +689,11 @@ export default function RegisterPage() {
                     id="reg-username"
                     placeholder="alex_rivera"
                     value={username}
-                    onChange={(e) => setUsername(e.target.value)}
+                    onChange={(e) => {
+                      setUsername(e.target.value);
+                      if (error) setError(null);
+                    }}
+                    disabled={busy}
                     className="pl-7"
                   />
                 </div>
@@ -514,7 +712,11 @@ export default function RegisterPage() {
                     type={showPassword ? "text" : "password"}
                     placeholder="Create a strong password"
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (error) setError(null);
+                    }}
+                    disabled={busy}
                     minLength={8}
                     required
                     className="pr-10"
@@ -523,6 +725,7 @@ export default function RegisterPage() {
                     type="button"
                     aria-label={showPassword ? "Hide password" : "Show password"}
                     onClick={() => setShowPassword((prev) => !prev)}
+                    disabled={busy}
                     className="absolute top-1/2 right-3 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                   >
                     {showPassword ? (
@@ -546,6 +749,7 @@ export default function RegisterPage() {
                   placeholder="Available on Signal"
                   value={about}
                   onChange={(e) => setAbout(e.target.value)}
+                  disabled={busy}
                 />
               </div>
 

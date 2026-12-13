@@ -78,16 +78,28 @@ export function ChatView({
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const prevConvIdRef = useRef<string | null>(null);
+  const prevLastMsgIdRef = useRef<string | null>(null);
 
   const currentUserId = user?.id ?? "";
   const convId = activeConversation?.id ?? null;
   const messages = convId ? (messagesByConv[convId] ?? []) : [];
   const pagination = convId ? paginationByConv[convId] : undefined;
   const typingUsers = convId ? (typingByConv[convId] ?? []) : [];
+  const lastMsgId = messages.length > 0 ? messages[messages.length - 1].id : null;
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [convId, messages.length, typingUsers.length]);
+    const convChanged = prevConvIdRef.current !== convId;
+    const newTailMessage = lastMsgId !== null && prevLastMsgIdRef.current !== lastMsgId;
+    prevConvIdRef.current = convId;
+    prevLastMsgIdRef.current = lastMsgId;
+
+    if (convChanged || newTailMessage || typingUsers.length > 0) {
+      messagesEndRef.current?.scrollIntoView({
+        behavior: convChanged ? "auto" : "smooth",
+      });
+    }
+  }, [convId, lastMsgId, typingUsers.length]);
 
   const handleToggleReaction = useCallback(
     (id: string, emoji: string) => {

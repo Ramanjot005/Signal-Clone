@@ -20,6 +20,7 @@ from app.schemas.auth import (
 )
 from app.schemas.user import UserOut, UserProfileUpdateIn
 from app.services import auth_service
+from app.ws.manager import ws_manager
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -100,16 +101,23 @@ def login(
 @router.post(
     "/logout",
     status_code=status.HTTP_200_OK,
-    summary="Clear session cookie and mark user offline",
+    summary="Clear session cookie, invalidate token, and mark user offline",
 )
-def logout(
+async def logout(
     response: Response,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> dict[str, str]:
     auth_service.logout_user(db, current_user)
-    response.delete_cookie(key=settings.AUTH_COOKIE_NAME, path="/")
+    await ws_manager.disconnect_user(current_user.id)
+    response.delete_cookie(
+        key=settings.AUTH_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        secure=settings.AUTH_COOKIE_SECURE,
+        samesite=settings.AUTH_COOKIE_SAMESITE,
+    )
     return {"detail": "Logged out successfully."}
 
 

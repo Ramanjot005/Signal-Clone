@@ -13,8 +13,8 @@ export interface CountryOption {
 }
 
 export const COUNTRIES: CountryOption[] = [
-  { code: "US", name: "United States", dialCode: "+1", flag: "🇺🇸" },
   { code: "IN", name: "India", dialCode: "+91", flag: "🇮🇳" },
+  { code: "US", name: "United States", dialCode: "+1", flag: "🇺🇸" },
   { code: "GB", name: "United Kingdom", dialCode: "+44", flag: "🇬🇧" },
   { code: "CA", name: "Canada", dialCode: "+1", flag: "🇨🇦" },
   { code: "AU", name: "Australia", dialCode: "+61", flag: "🇦🇺" },
@@ -26,6 +26,8 @@ export const COUNTRIES: CountryOption[] = [
   { code: "BR", name: "Brazil", dialCode: "+55", flag: "🇧🇷" },
   { code: "NL", name: "Netherlands", dialCode: "+31", flag: "🇳🇱" },
 ];
+
+export const DEFAULT_COUNTRY: CountryOption = COUNTRIES[0];
 
 interface CountryCodeSelectProps {
   value: CountryOption;

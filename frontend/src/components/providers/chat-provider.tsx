@@ -213,7 +213,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             up_to_message_id: lastMsg.id,
           });
           if (!sentOverWs) {
-            await messagesApi.markRead(conversationId, lastMsg.id);
+            await messagesApi.markRead(conversationId, lastMsg.id).catch(() => {});
           }
           setConversations((prev) =>
             prev.map((c) =>
@@ -259,7 +259,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           up_to_message_id: lastMsg.id,
         });
         if (!sentOverWs) {
-          await messagesApi.markRead(conversationId, lastMsg.id);
+          await messagesApi.markRead(conversationId, lastMsg.id).catch(() => {});
         }
       }
       setConversations((prev) =>
@@ -656,9 +656,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           (c) => c.id === convId
         );
         if (!knownConv) {
-          void conversationsApi.get(convId).then((fetched) => {
-            upsertConversation(fetched);
-          });
+          void conversationsApi
+            .get(convId)
+            .then((fetched) => {
+              upsertConversation(fetched);
+            })
+            .catch(() => {});
         } else {
           setConversations((prev) =>
             sortConversations(
@@ -895,9 +898,41 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     wsRef.current = wsClient;
     wsClient.start();
 
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== "visible") return;
+      const activeId = activeConvRef.current;
+      if (!activeId) return;
+      const msgs = messagesByConvRef.current[activeId] ?? [];
+      const tail = msgs[msgs.length - 1];
+      const activeConv = conversationsRef.current.find((c) => c.id === activeId);
+      if (tail && activeConv && activeConv.unread_count > 0) {
+        const sent = wsClient.send("message.read", {
+          conversation_id: activeId,
+          up_to_message_id: tail.id,
+        });
+        if (!sent) {
+          void messagesApi.markRead(activeId, tail.id).catch(() => {});
+        }
+        setConversations((prev) =>
+          prev.map((c) =>
+            c.id === activeId ? { ...c, unread_count: 0 } : c
+          )
+        );
+      }
+    };
+
+    const handlePageHide = () => {
+      wsClient.stop();
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("pagehide", handlePageHide);
+
     const timers = typingTimersRef.current;
     return () => {
       active = false;
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("pagehide", handlePageHide);
       wsClient.stop();
       wsRef.current = null;
       Object.values(timers).forEach((t) => window.clearTimeout(t));

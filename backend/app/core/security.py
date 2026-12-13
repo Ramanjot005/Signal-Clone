@@ -49,7 +49,9 @@ def generate_ws_ticket() -> str:
 
 
 def create_access_token(
-    user_id: str, expires_delta: timedelta | None = None
+    user_id: str,
+    expires_delta: timedelta | None = None,
+    token_version: int = 1,
 ) -> str:
     """Create a signed JWT access token for an authenticated user."""
     settings = get_settings()
@@ -62,6 +64,7 @@ def create_access_token(
     payload = {
         "sub": user_id,
         "type": "access",
+        "tv": token_version,
         "iat": int(now.timestamp()),
         "exp": int(expire.timestamp()),
     }

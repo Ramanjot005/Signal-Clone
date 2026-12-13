@@ -164,7 +164,7 @@ export function AppShell({
       {sidebar ? (
         <section
           className={cn(
-            "w-full shrink-0 flex-col border-r border-border bg-sidebar md:flex md:w-[310px] lg:w-[340px]",
+            "min-w-0 flex-1 flex-col overflow-x-hidden border-r border-border bg-sidebar md:flex md:w-[310px] md:flex-none lg:w-[340px]",
             mobileShowMain ? "hidden" : "flex"
           )}
         >
@@ -175,7 +175,7 @@ export function AppShell({
       {/* Main Chat Panel */}
       <main
         className={cn(
-          "min-w-0 flex-1 flex-col bg-[var(--signal-canvas)] md:flex",
+          "min-w-0 flex-1 flex-col overflow-x-hidden bg-[var(--signal-canvas)] md:flex",
           sidebar && !mobileShowMain ? "hidden" : "flex"
         )}
       >

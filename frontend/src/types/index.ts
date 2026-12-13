@@ -25,6 +25,7 @@ export interface OtpRequestResponse {
   identifier: string;
   expires_in_seconds: number;
   max_attempts: number;
+  resend_cooldown_seconds?: number;
   mock_otp: string | null;
 }
 

@@ -1,9 +1,9 @@
 from pathlib import Path
 from functools import lru_cache
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 BASE_DIR = Path(__file__).resolve().parents[2]
@@ -36,6 +36,10 @@ class Settings(BaseSettings):
     # OTP & WebSocket Ticket
     OTP_EXPIRE_SECONDS: int = 300
     OTP_MAX_ATTEMPTS: int = 5
+    OTP_RESEND_COOLDOWN_SECONDS: int = 30
+    OTP_RATE_LIMIT_MAX_REQUESTS: int = 5
+    OTP_RATE_LIMIT_WINDOW_SECONDS: int = 900
+    MOCK_OTP_ENABLED: bool = True
     WS_TICKET_EXPIRE_SECONDS: int = 30
 
     # Database & Storage
@@ -45,13 +49,23 @@ class Settings(BaseSettings):
     SEED_DEMO_DATA: bool = False
 
     # CORS
-    CORS_ORIGINS: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
+    CORS_ORIGINS: Annotated[list[str], NoDecode] = [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ]
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod
     def parse_cors_origins(cls, value: str | list[str]) -> list[str]:
         if isinstance(value, str):
-            return [origin.strip() for origin in value.split(",") if origin.strip()]
+            stripped = value.strip()
+            if stripped.startswith("["):
+                import json
+
+                parsed = json.loads(stripped)
+                if isinstance(parsed, list):
+                    return [str(origin).strip() for origin in parsed if str(origin).strip()]
+            return [origin.strip() for origin in stripped.split(",") if origin.strip()]
         return value
 
     @model_validator(mode="after")

@@ -203,14 +203,18 @@ export function ConversationSidebar({
         ) : filteredConversations.length === 0 && messageHits.length === 0 ? (
           <div className="px-4 py-12 text-center">
             <p className="text-sm font-medium">
-              {filterMode === "unread"
-                ? "No unread conversations"
-                : "No conversations yet"}
+              {query.trim()
+                ? "No matching chats or messages"
+                : filterMode === "unread"
+                  ? "No unread conversations"
+                  : "No conversations yet"}
             </p>
             <p className="mt-1 text-xs text-muted-foreground">
-              {filterMode === "unread"
-                ? "You are all caught up."
-                : "Start a new 1:1 or group conversation using the compose icon above."}
+              {query.trim()
+                ? "Try searching a different contact or keyword."
+                : filterMode === "unread"
+                  ? "You are all caught up."
+                  : "Start a new 1:1 or group conversation using the compose icon above."}
             </p>
           </div>
         ) : (

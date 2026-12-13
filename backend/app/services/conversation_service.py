@@ -369,7 +369,8 @@ async def save_group_avatar(
 ) -> ConversationOut:
     """Admin-only upload of a group avatar image."""
     conv, _ = _require_group_admin(db, conversation_id, user_id)
-    if file.content_type not in ALLOWED_AVATAR_TYPES:
+    content_type = (file.content_type or "").lower()
+    if content_type not in ALLOWED_AVATAR_TYPES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Group avatar must be PNG, JPEG, WEBP, or GIF.",
@@ -385,7 +386,7 @@ async def save_group_avatar(
 
     avatars_dir = Path(settings.UPLOAD_DIR) / "avatars"
     avatars_dir.mkdir(parents=True, exist_ok=True)
-    ext = ALLOWED_AVATAR_TYPES[file.content_type]
+    ext = ALLOWED_AVATAR_TYPES[content_type]
     filename = f"group_{conv.id}_{uuid4().hex[:10]}{ext}"
     (avatars_dir / filename).write_bytes(data)
 

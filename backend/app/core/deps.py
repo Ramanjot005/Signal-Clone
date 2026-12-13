@@ -55,4 +55,10 @@ def get_current_user(
             detail="User account not found.",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    if payload.get("tv") != user.token_version:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session is no longer valid. Please sign in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     return user

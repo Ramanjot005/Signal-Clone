@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from app.schemas.user import UserOut
+from app.schemas.user import UserOut, validate_safe_avatar_url
 
 USERNAME_RE = re.compile(r"^[a-zA-Z0-9_]{3,32}$")
 PHONE_RE = re.compile(r"^\+?[1-9]\d{6,14}$")
@@ -49,6 +49,7 @@ class OtpRequestOut(BaseModel):
     identifier: str
     expires_in_seconds: int
     max_attempts: int
+    resend_cooldown_seconds: int = 30
     mock_otp: str | None = None
 
 
@@ -115,6 +116,11 @@ class RegisterIn(BaseModel):
         if not cleaned:
             raise ValueError("Display name cannot be blank.")
         return cleaned
+
+    @field_validator("avatar_url")
+    @classmethod
+    def check_avatar_url(cls, value: str | None) -> str | None:
+        return validate_safe_avatar_url(value)
 
     @model_validator(mode="after")
     def ensure_username_or_phone(self) -> "RegisterIn":

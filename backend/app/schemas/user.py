@@ -1,6 +1,22 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+def validate_safe_avatar_url(value: str | None) -> str | None:
+    """Allow only relative API paths or http(s) URLs for avatar references."""
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if not (
+        cleaned.startswith("/")
+        or cleaned.startswith("https://")
+        or cleaned.startswith("http://")
+    ):
+        raise ValueError("Avatar URL must be a relative path or http(s) URL.")
+    return cleaned
 
 
 class UserOut(BaseModel):
@@ -26,3 +42,8 @@ class UserProfileUpdateIn(BaseModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=80)
     about: str | None = Field(default=None, max_length=255)
     avatar_url: str | None = Field(default=None, max_length=500)
+
+    @field_validator("avatar_url")
+    @classmethod
+    def check_avatar_url(cls, value: str | None) -> str | None:
+        return validate_safe_avatar_url(value)

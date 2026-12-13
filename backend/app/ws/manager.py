@@ -63,5 +63,14 @@ class ConnectionManager:
                 continue
             await self.send_to_user(uid, event_type, data)
 
+    async def disconnect_user(self, user_id: str, code: int = 4001) -> None:
+        """Close and remove all active WebSocket connections for a user."""
+        sockets = list(self._connections.pop(user_id, ()))
+        for ws in sockets:
+            try:
+                await ws.close(code=code)
+            except Exception:
+                pass
+
 
 ws_manager = ConnectionManager()

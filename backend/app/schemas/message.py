@@ -114,6 +114,14 @@ class ReactionToggleIn(BaseModel):
 
     emoji: str = Field(min_length=1, max_length=16)
 
+    @field_validator("emoji")
+    @classmethod
+    def clean_emoji(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Reaction emoji cannot be blank.")
+        return cleaned
+
 
 class MessagesPageOut(BaseModel):
     """Cursor-paginated slice of conversation message history."""
